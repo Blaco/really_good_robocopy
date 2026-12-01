@@ -1,56 +1,55 @@
-# really good robocopy auto backup script
+# Really Good Robocopy
 
-###### I couldnt't find a robocopy backup script that supported filters and wasn't bloated with unneccesary functions so I just made my own.
-This script monitors a set of folders defined in the backup configuration and synchronizes them to corresponding destination folders using Robocopy. It supports filters, and can optionally work in mirror mode (deleting files not in the source) if desired. That's all it does.
+A Windows background backup app for keeping selected folders up to date. It keeps the original script’s multiple folder pairs, folder exclusions, optional mirroring, junction handling, and adjustable timing. The app uses its own verified copy engine and inherits the Windows light or dark Fluent theme.
 
-_This is meant to be launched automatically with Task Scheduler, the batch file is only for launching manually._
+## Getting started
 
-# Global Flags
+1. Open `ReallyGoodRobocopy.exe` or double-click `Auto_Backup.bat` from a checkout with a published build.
+2. In **Job setup**, add a source and a dedicated destination folder. For a fresh backup, use an empty folder. The app can create the destination if its drive is online. Enter exact excluded folder names separated by commas. They match case-insensitively at any depth.
+3. Save the job. When monitoring is on, it starts with an initial check. **Run selected job** checks the selected enabled job, and **Run all jobs** checks every enabled job. **Activity** shows results and errors. **Show detailed activity** can be toggled during a run.
+4. To start monitoring at sign-in, enable **Start at Windows sign-in** in **Settings** and save. Closing the window keeps the app in the notification area. The tray menu can reopen it, pause it, request a backup, or exit.
 
-- **`$debugEnabled`**: Enables/disables verbose debug output.
-- **`$throttleInterval`**: Time in seconds to wait between sync operations.
+To keep a job saved without running it, clear **Enable this job** in **Job setup** and save. Inactive jobs are skipped by automatic monitoring and manual backup requests.
 
-# Pair Flags
+**Fast comparison** is a per-job option. It treats files with matching size and modification time as unchanged, including on the first check of an existing backup. It can miss changes that preserve both values until the next scheduled SHA-256 verification. Use **Verify selected job with SHA-256** to request a full content check at any time. Changed and missing files are still staged and verified before publication.
 
-- **Filters**: Folder names to always exclude from copy operations (at any depth).
-- **Mirror**: Enables/disables `/MIR` (mirrored syncing vs. additive syncing).
-- **Junctions**: Enables/disables copying junctions `/XJ` (i.e. Documents → Pictures).
+To continue an existing backup, use its existing destination, select **Keep extra files in the destination**, and enable **Resume existing backup**. The first run uses SHA-256 unless Fast comparison is enabled. Matching files stay in place and backup-only entries are kept. Before replacing a changed backup, the app saves and verifies its previous copy in **Really Good Robocopy\Previous versions** at the root of the backup drive, grouped by job. A retry reuses a verified previous copy when it matches. If the previous copy cannot be saved, the replacement fails and the existing backup remains in place. Previous copies use additional storage and the app keeps them.
 
-# Examples
-- Essentially backs up the usermod/workshop folder of Source Filmmaker, skips the game resource files
+The legacy PowerShell entry point launches the app in the notification area so existing Task Scheduler arguments still work once pointed to this checkout. Use either Task Scheduler or the app’s sign-in option. The launcher requires ordinary user permissions.
+
+## How automatic backups work
+
+- The app watches both folders. It groups filesystem notifications into a short window, keeps source changes that arrive during a pass, and performs periodic checks to recover from missed notifications, changes below junctions, and temporary errors.
+- Routine checks compare file sizes and timestamps. Files reported as changed, files with ambiguous metadata, and scheduled integrity passes use SHA-256. A matching file is left in place. A missing file or one with different content is copied to a temporary file, checked against the source, then published into the backup folder in one rename.
+- The defaults are a 3-second change delay, a 60-second wait between periodic checks, and a full content verification every six hours. One engine processes one job at a time. The full verification interval can be reduced for smaller or higher-priority archives.
+- The default keeps backup copies of files removed from the source. Mirror mode removes destination-only entries after a successful copy and scan. Excluded folders stay untouched, and a source or destination error prevents the pass from starting mirror cleanup.
+
+## Source protection and scope
+
+The engine opens sources for reading. It resolves local Windows volume paths, refuses a destination that overlaps any configured source or another destination, and accepts a populated destination only when the job explicitly resumes an existing backup or that destination is already registered. Its ownership marker binds the destination to the job and the physical source and destination directories. A newly created folder at an old source path cannot trigger pruning of the prior backup. Keep the marker in place and reserve the destination for the app, especially in mirror mode.
+
+Destination reparse points are blocked. Source junctions are skipped by default. When enabled, they are copied as regular folders, and loops and any overlap with a configured destination are blocked. File symlinks, cloud placeholders, and encrypted EFS files require a different backup method. Hard-linked destination entries are left untouched when replacement or pruning would be required.
+
+Use local Windows drive paths. UNC and mapped network paths cannot be checked with the same local-volume safeguards. The app copies file contents, supported NTFS alternate data streams, and creation and modification times. It does not take a volume snapshot or preserve Windows ACLs. Locked files are reported and retried. Applications should close or flush important files for a consistent backup. A file that changes during a pass is picked up by a following check.
+
+## Audit of the original script
+
+| Finding | Fix |
+| --- | --- |
+| The first copy waited for a source event. Changes inside the throttle window were dropped. | Initial reconciliation, queued events, and an independent periodic check. |
+| The destination could change or be corrupted without scheduling a source event. | Both folders are watched, with periodic comparison and SHA-256 verification. |
+| Detached Robocopy processes could overlap, and the script reported a launch without checking the result. | One background worker, verified staged copies, and reported per-job results and retries. |
+| Substring filtering could exclude similarly named directories. | Exact, case-insensitive folder-name exclusions at every depth. |
+| Arbitrary path pairs and junction traversal were passed to Robocopy without physical separation checks. | Physical path and ownership checks, reparse restrictions, and destination-only mirror cleanup. |
+| The batch launcher requested elevation for ordinary file copying. | Standard user launch, sign-in option, and a tray menu. |
+
+## Build and test
+
+Use the .NET 10 SDK on Windows. The publish command bundles the Windows x64 runtime with the app. Keep the published files together.
+
+```powershell
+dotnet publish .\Backup.App\Backup.App.csproj -c Release -r win-x64 --self-contained true -o .\artifacts\app
+dotnet run --project .\Backup.Tests\Backup.Tests.csproj -c Release
 ```
-$backupPairs = @(
-    @{
-        Source      = "C:\Program Files (x86)\Steam\steamapps\common\SourceFilmmaker\game";
-        Destination = "B:\SourceFilmmaker\game";
-        Filters     = @("blackmesa", "csgo", "hl2", "left4dead", "portal2", "tf", "tf_movies");
-        Mirror      = $false;
-        Junctions   = $false
-    },
-```
-- Maintains an active clone of Documents, Pictures, and Videos, since /MIR and junctions are both enabled
-- Skips the "My Games" folder inside Documents (case doesn't matter)
-```
-    @{
-        Source      = "C:\Users\DanteFromDMC\Documents";
-        Destination = "B:\Clone_of_My_Documents_and_Media";
-        Filters     = @("my games");
-        Mirror      = $true; 
-        Junctions   = $true
-    }
-)
-```
 
-
-_**Warning:**    Doesn't work if source is set to a drive's root directory, so don't do that._
-
-### Schedule this with Task Scheduler to automatically run in the background on login.
-```
-----------------------------------------------------------------------------------------------------
-Start a program:  powershell.exe
-
-Add arguments: -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "D:\Git\Auto_Backup.ps1"
-
-Start in:         D:\Git
-----------------------------------------------------------------------------------------------------
-```
+The test harness creates its own disposable fixtures under its build output. It covers content and hashes across file types, filters, file locks and retries, source and destination watchers, missed-event recovery, mirror behavior, and source-alias safeguards. In the GUI, `--settings <folder>\settings.json` opens a separate test profile with the Windows sign-in option disabled.

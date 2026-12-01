@@ -1,0 +1,179 @@
+<Window x:Class="ReallyGoodRobocopy.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Really Good Robocopy" Width="1040" Height="760" MinWidth="780" MinHeight="600"
+        Icon="robot.ico" WindowStartupLocation="CenterScreen">
+    <Grid Margin="24,20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <DockPanel Margin="0,0,0,16">
+            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                <Image Source="robot.png" Width="36" Height="36" Margin="0,0,10,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                <TextBlock Text="Really Good Robocopy" FontSize="25" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button x:Name="PauseButton" Content="Pause monitoring" Click="Pause_Click"
+                        ToolTip="Pause or resume automatic monitoring." Padding="10,8" Margin="0,0,8,0"/>
+                <Button Content="Run selected job" ToolTip="Run the highlighted enabled job." Click="Backup_Click" Padding="10,8" Margin="0,0,8,0"/>
+                <Button Content="Run all jobs" ToolTip="Run every enabled job, one at a time." Click="BackupAll_Click" Padding="10,8"/>
+            </StackPanel>
+        </DockPanel>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="235"/>
+                <ColumnDefinition Width="20"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <TextBlock Text="Backup jobs" FontWeight="SemiBold" Margin="2,0,0,10"/>
+                <ListBox x:Name="JobsList" Grid.Row="1" SelectionChanged="Jobs_SelectionChanged"
+                         AutomationProperties.Name="Backup jobs" ToolTip="Select a job to view or edit its settings." ToolTipService.ShowOnDisabled="True">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel ToolTip="{Binding Source}">
+                                <TextBlock Text="Inactive" DockPanel.Dock="Right" Margin="8,0,0,0" Opacity="0.75">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Enabled}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,12,0,0">
+                    <Button Content="+ Add job" ToolTip="Create a new backup job." Click="Add_Click" Padding="12,7"/>
+                    <Button Content="Remove" ToolTip="Remove the selected job from settings." Click="Remove_Click" Padding="12,7" Margin="8,0,0,0"/>
+                </StackPanel>
+            </Grid>
+
+            <TabControl Grid.Column="2" x:Name="Tabs">
+                <TabItem Header="Job setup" ToolTip="Edit the selected job’s folders and options.">
+                    <DockPanel x:Name="Editor">
+                        <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0"
+                                BorderBrush="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"
+                                Padding="12,10,16,4">
+                            <Button Content="Save job" ToolTip="Save changes to this job." Click="SaveJob_Click" HorizontalAlignment="Right" Padding="18,8"/>
+                        </Border>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel Margin="12,12,16,12">
+                                <TextBlock Text="Folders" FontSize="19" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                                <TextBlock Text="Job name"/>
+                                <TextBox x:Name="NameBox" ToolTip="A descriptive name for this job." AutomationProperties.Name="Job name" Margin="0,4,0,10" Padding="8"/>
+
+                                <TextBlock Text="Source folder"/>
+                                <DockPanel Margin="0,4,0,10">
+                                    <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseSource_Click"
+                                            AutomationProperties.Name="Browse source" ToolTip="Choose the original folder to back up." Padding="12,5" Margin="8,0,0,0"/>
+                                    <TextBox x:Name="SourceBox" Padding="8" AutomationProperties.Name="Source folder"
+                                             ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                </DockPanel>
+                                <TextBlock Text="Destination folder"/>
+                                <DockPanel Margin="0,4,0,4">
+                                    <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseDestination_Click"
+                                            AutomationProperties.Name="Browse destination" ToolTip="Choose the backup folder." Padding="12,5" Margin="8,0,0,0"/>
+                                    <TextBox x:Name="DestinationBox" Padding="8" AutomationProperties.Name="Destination folder"
+                                             ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                </DockPanel>
+                                <TextBlock Text="Use an empty destination for a new backup, or enable Resume existing backup below."
+                                           TextWrapping="Wrap" Opacity="0.75" Margin="0,0,0,14"/>
+
+                                <TextBlock Text="Backup behavior" FontWeight="SemiBold"/>
+                                <CheckBox x:Name="EnabledBox" Content="Enable this job" Margin="0,4,0,3"
+                                          ToolTip="Inactive jobs stay saved and are skipped by automatic and manual backups."/>
+                                <RadioButton x:Name="AdditiveRadio" GroupName="mode" Content="Keep extra files in the destination"
+                                             ToolTip="Keep files that exist only in the destination." Margin="0,4,0,0" IsChecked="True"/>
+                                <RadioButton x:Name="MirrorRadio" GroupName="mode"
+                                             Content="Mirror source (remove destination-only files)" ToolTip="Remove destination entries absent from the source after a successful check." Margin="0,2,0,0"/>
+                                <CheckBox x:Name="ResumeExistingBox" Content="Resume existing backup" Margin="0,5,0,0"
+                                          ToolTip="Keep destination-only files and save the previous copy before replacing a changed file. Available with Keep extra files."/>
+                                <CheckBox x:Name="JunctionBox" Content="Follow folder junctions" ToolTip="Include folder junction targets when they can be safely resolved." Margin="0,5,0,0"/>
+                                <CheckBox x:Name="FastComparisonBox" Content="Fast comparison"
+                                          ToolTip="Skip hashing files with matching size and modification time. Scheduled and manual SHA-256 verification can detect hidden changes."
+                                          Margin="0,5,0,0"/>
+                                <TextBlock Text="Matching size and time are treated as unchanged until SHA-256 verification."
+                                           TextWrapping="Wrap" Opacity="0.75" Margin="22,3,0,0"/>
+                                <Button Content="Verify selected job with SHA-256" Click="Verify_Click"
+                                        ToolTip="Read and compare file contents for the selected enabled job."
+                                        HorizontalAlignment="Left" Padding="10,5" Margin="22,6,0,0"/>
+
+                                <TextBlock Text="Excluded folder names" FontWeight="SemiBold" Margin="0,12,0,0"/>
+                                <TextBlock Text="Separate exact folder names with commas. Applies at every depth."
+                                           TextWrapping="Wrap" Opacity="0.75" Margin="0,3,0,5"/>
+                                <TextBox x:Name="FiltersBox" AutomationProperties.Name="Excluded folder names"
+                                         ToolTip="Enter exact folder names separated by commas. Matching ignores case." TextWrapping="Wrap" MinHeight="36" Padding="8"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </DockPanel>
+                </TabItem>
+
+                <TabItem Header="Activity" ToolTip="See backup results, errors, and detailed file activity.">
+                    <DockPanel Margin="12,16">
+                        <TextBlock DockPanel.Dock="Top" Text="Recent backup results and errors from this session."
+                                   Opacity="0.75" Margin="0,0,0,12"/>
+                        <ListBox x:Name="ActivityList" AutomationProperties.Name="Backup activity"
+                                 ToolTip="Recent activity during this session." HorizontalContentAlignment="Stretch">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="2,3"/>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+                </TabItem>
+
+                <TabItem Header="Settings" ToolTip="Adjust monitoring, verification, and sign-in startup.">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0"
+                                BorderBrush="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"
+                                Padding="12,10,16,4">
+                            <Button Content="Save settings" ToolTip="Apply monitoring and startup settings." Click="SaveSettings_Click" HorizontalAlignment="Right" Padding="18,8"/>
+                        </Border>
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel Margin="12,16,16,16">
+                                <TextBlock Text="Monitoring" FontSize="19" FontWeight="SemiBold"/>
+                                <CheckBox x:Name="MonitorBox" ToolTip="Automatically check enabled jobs and watch their folders." Content="Watch source and destination for changes" Margin="0,8,0,0"/>
+                                <TextBlock Text="Routine checks use file size and timestamps. Changed files are verified before replacement."
+                                           TextWrapping="Wrap" Opacity="0.75" Margin="22,3,0,0"/>
+                                <CheckBox x:Name="VerboseBox" ToolTip="Record files as they are copied in the Activity tab. This setting is saved immediately." Content="Show detailed activity" Checked="Verbose_Changed" Unchecked="Verbose_Changed" Margin="0,8,0,0"/>
+                                <TextBlock Text="Change delay (seconds, 1–60)" Margin="0,16,0,4"/>
+                                <TextBox x:Name="DebounceBox" AutomationProperties.Name="Change delay in seconds"
+                                         ToolTip="Wait this many seconds to group changes before checking." Padding="8" Width="140" HorizontalAlignment="Left"/>
+                                <TextBlock Text="Periodic check (seconds, 5–3600)" Margin="0,12,0,4"/>
+                                <TextBox x:Name="ScanBox" AutomationProperties.Name="Periodic check in seconds"
+                                         ToolTip="Time between checks for missed changes." Padding="8" Width="140" HorizontalAlignment="Left"/>
+                                <TextBlock Text="Full verification (minutes, 1–1440)" Margin="0,12,0,4"/>
+                                <TextBox x:Name="VerifyBox" AutomationProperties.Name="Full verification in minutes"
+                                         ToolTip="Time between full content verification passes." Padding="8" Width="140" HorizontalAlignment="Left"/>
+                                <CheckBox x:Name="StartupBox" ToolTip="Launch the app in the notification area when you sign in." Content="Start at Windows sign-in, in the notification area" Margin="0,20,0,0"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </DockPanel>
+                </TabItem>
+            </TabControl>
+        </Grid>
+
+        <DockPanel Grid.Row="2" Margin="0,16,0,0">
+            <TextBlock DockPanel.Dock="Right" Text="Close to keep running in the notification area"
+                       Margin="16,0,0,0" Opacity="0.75"/>
+            <TextBlock x:Name="StatusText" Text="Ready" TextTrimming="CharacterEllipsis"
+                       ToolTip="Current backup status." AutomationProperties.LiveSetting="Polite"/>
+        </DockPanel>
+    </Grid>
+</Window>

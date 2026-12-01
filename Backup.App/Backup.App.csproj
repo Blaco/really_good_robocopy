@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF><UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+    <AssemblyName>ReallyGoodRobocopy</AssemblyName><RootNamespace>ReallyGoodRobocopy.App</RootNamespace>
+    <ApplicationIcon>robot.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="robot.png" />
+    <Resource Include="robot.ico" />
+  </ItemGroup>
+  <ItemGroup><ProjectReference Include="..\Backup.Core\Backup.Core.csproj" /></ItemGroup>
+</Project>
