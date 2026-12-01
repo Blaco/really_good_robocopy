@@ -2,9 +2,10 @@ namespace ReallyGoodRobocopy.Core;
 
 public sealed class BackupMonitor : IAsyncDisposable
 {
-    private sealed class WatchState(BackupJob job)
+    private sealed class WatchState(BackupJob job, bool watch)
     {
         public BackupJob Job { get; } = job;
+        public bool Watch { get; } = watch;
         public FileSystemWatcher? SourceWatcher { get; set; }
         public FileSystemWatcher? DestinationWatcher { get; set; }
         public bool Running { get; set; }
@@ -28,13 +29,13 @@ public sealed class BackupMonitor : IAsyncDisposable
     private readonly Task worker;
     private volatile bool verbose;
 
-    public BackupMonitor(BackupSettings settings, Action<BackupReport> publish)
+    public BackupMonitor(BackupSettings settings, Action<BackupReport> publish, bool paused = false)
     {
         settings.Validate();
         this.settings = settings;
         this.publish = publish;
         verbose = settings.Verbose;
-        states = settings.Jobs.Where(job => job.Enabled).Select(job => new WatchState(job)).ToArray();
+        states = settings.Jobs.Where(job => job.Enabled).Select(job => new WatchState(job, !paused && settings.Watches(job))).ToArray();
         worker = Task.Run(Pump);
     }
 
@@ -70,14 +71,20 @@ public sealed class BackupMonitor : IAsyncDisposable
                     string[] changed;
                     lock (gate)
                     {
-                        periodic = settings.Monitor && now >= state.NextCheck;
-                        if (periodic || state.Reopen)
+                        periodic = false;
+                        if (state.Watch && (now >= state.NextCheck || state.Reopen))
+                        {
+                            var initial = state.NextCheck == 0;
+                            var missingWatcher = state.SourceWatcher is null || state.DestinationWatcher is null;
                             RefreshWatchers(state);
-                        if (!periodic && now < state.Due)
+                            periodic = initial || missingWatcher || state.Job.Junctions || state.SourceWatcher is null || state.DestinationWatcher is null;
+                            state.NextCheck = now + settings.ScanSeconds * 1000L;
+                        }
+                        var scheduledVerify = state.Watch && now >= state.NextVerify &&
+                            (state.NextVerify != 0 || !state.Job.FastComparison);
+                        if (!periodic && !scheduledVerify && now < state.Due)
                             continue;
-                        verify = state.ForceVerify || (state.Force && !state.Job.FastComparison) ||
-                            (settings.Monitor && now >= state.NextVerify &&
-                             (state.NextVerify != 0 || !state.Job.FastComparison));
+                        verify = state.ForceVerify || (state.Force && !state.Job.FastComparison) || scheduledVerify;
                         changed = state.Paths.ToArray();
                         state.Paths.Clear();
                         state.Due = long.MaxValue;
@@ -106,7 +113,7 @@ public sealed class BackupMonitor : IAsyncDisposable
                                 lastStatus = nowStatus;
                                 Publish(new(state.Job.Id, DateTimeOffset.Now, "Progress", message));
                             }, targeted: !periodic && !verify);
-                        if (verify || (state.NextVerify == 0 && report.State == "Up to date"))
+                        if (state.Watch && (verify || state.NextVerify == 0))
                             state.NextVerify = Environment.TickCount64 + settings.VerifyMinutes * 60_000L;
                         lock (gate)
                         {
@@ -126,9 +133,7 @@ public sealed class BackupMonitor : IAsyncDisposable
                         lock (gate)
                         {
                             state.Running = false;
-                            if (periodic || verify)
-                                state.NextCheck = Environment.TickCount64 + settings.ScanSeconds * 1000L;
-                            if (!stop.IsCancellationRequested && settings.Monitor && state.DestinationWatcher is null)
+                            if (!stop.IsCancellationRequested && state.Watch && state.DestinationWatcher is null)
                                 state.DestinationWatcher = UpdateWatcher(state, null, destination: true);
                         }
                     }

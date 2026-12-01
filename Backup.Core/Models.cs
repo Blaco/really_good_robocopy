@@ -9,6 +9,7 @@ public sealed record BackupJob
     public string[] Filters { get; init; } = [];
     public bool Enabled { get; init; } = true;
     public bool FastComparison { get; init; }
+    public bool? WatchChanges { get; init; }
     public bool Mirror { get; init; }
     public bool Junctions { get; init; }
     public string Label => string.IsNullOrWhiteSpace(Name) ? Source : Name;
@@ -22,6 +23,8 @@ public sealed record BackupSettings
     public int VerifyMinutes { get; init; } = 360;
     public bool Monitor { get; init; } = true;
     public bool Verbose { get; init; }
+
+    public bool Watches(BackupJob job) => job.WatchChanges ?? Monitor;
 
     public void Validate()
     {

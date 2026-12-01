@@ -499,6 +499,32 @@ await CheckAsync("Startup, burst changes, rename, both watchers and manual mode"
     bool Exists(string name) => File.Exists(Path.Combine(job.Destination, name));
 });
 
+await CheckAsync("Per-job watches isolate automatic work and stay idle between bursts", async () =>
+{
+    var watched = Job("per-job-watch") with { WatchChanges = true, FastComparison = true };
+    var manual = Job("per-job-manual") with { WatchChanges = false };
+    Put(watched.Source, "data.txt", "initial");
+    Put(manual.Source, "manual.txt", "manual");
+    var reports = new ConcurrentQueue<BackupReport>();
+    var settings = Settings(watched, manual) with { Monitor = false, DebounceSeconds = 1, ScanSeconds = 5, VerifyMinutes = 1 };
+    await using var monitor = new BackupMonitor(settings, reports.Enqueue);
+    var target = Path.Combine(watched.Destination, "data.txt");
+    await Eventually(() => File.Exists(target), "Explicit watch starts with legacy default off");
+    for (var burst = 1; burst <= 4; burst++)
+    {
+        var content = new string('x', burst * 100);
+        for (var change = 0; change < 25; change++) Put(watched.Source, "data.txt", content + change);
+        await Eventually(() => File.Exists(target) && File.ReadAllText(target) == content + "24", "Latest burst reaches the destination");
+    }
+    await Task.Delay(2500);
+    var before = reports.Count(report => report.JobId == watched.Id && report.State == "Checking");
+    await Task.Delay(5500);
+    Assert(reports.Count(report => report.JobId == watched.Id && report.State == "Checking") == before, "Healthy watchers caused repetitive scans while idle");
+    Assert(!reports.Any(report => report.JobId == manual.Id), "Manual-only job ran automatically");
+    monitor.RequestBackup(manual.Id);
+    await Eventually(() => File.Exists(Path.Combine(manual.Destination, "manual.txt")), "Manual-only job remains runnable");
+});
+
 await CheckAsync("Destination watching repairs same-size, same-timestamp corruption before the next periodic check", async () =>
 {
     var job = Job("destination-watch");

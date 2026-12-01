@@ -6,7 +6,7 @@ A Windows background backup app for keeping selected folders up to date. It keep
 
 1. Open `ReallyGoodRobocopy.exe` or double-click `Auto_Backup.bat` from a checkout with a published build.
 2. In **Job setup**, add a source and a dedicated destination folder. For a fresh backup, use an empty folder. The app can create the destination if its drive is online. Enter exact excluded folder names separated by commas. They match case-insensitively at any depth.
-3. Save the job. When monitoring is on, it starts with an initial check. **Run selected job** checks the selected enabled job, and **Run all jobs** checks every enabled job. Select a completed run in **Activity** to see the files it copied, updated, or removed, and any issues it encountered. **Show live file changes** displays the latest completed change during a run.
+3. Enable **Watch source and destination for changes** on each job you want to run automatically. Watched jobs get an initial check, react to folder changes, and get scheduled full verification. **Run selected job** checks the selected enabled job, and **Run all jobs** checks every enabled job. Select a completed run in **Activity** to see its results.
 4. To start monitoring at sign-in, enable **Start at Windows sign-in** in **Settings** and save. Closing the window keeps the app in the notification area. The tray menu can reopen it, pause it, request a backup, or exit.
 
 To keep a job saved without running it, clear **Enable this job** in **Job setup** and save. Inactive jobs are skipped by automatic monitoring and manual backup requests.

@@ -96,6 +96,8 @@
                                 <TextBlock Text="Backup behavior" FontWeight="SemiBold"/>
                                 <CheckBox x:Name="EnabledBox" Content="Enable this job" Margin="0,4,0,3" Click="JobOptions_Click"
                                           ToolTip="Inactive jobs stay saved and are skipped by automatic and manual backups."/>
+                                <CheckBox x:Name="WatchChangesBox" Content="Watch source and destination for changes" Click="JobOptions_Click" Margin="0,4,0,3"
+                                          ToolTip="Automatically back up changes for this enabled job. Turn off for manual runs only."/>
                                 <RadioButton x:Name="AdditiveRadio" GroupName="mode" Content="Keep extra files in the destination" Click="JobOptions_Click"
                                              ToolTip="Reuse the destination, update changed files, and keep files that exist only in the destination." Margin="0,4,0,0" IsChecked="True"/>
                                 <RadioButton x:Name="MirrorRadio" GroupName="mode" Click="JobOptions_Click"
@@ -168,7 +170,6 @@
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
                             <StackPanel Margin="12,16,16,16">
                                 <TextBlock Text="Monitoring" FontSize="19" FontWeight="SemiBold"/>
-                                <CheckBox x:Name="MonitorBox" ToolTip="Automatically check enabled jobs and watch their folders." Content="Watch source and destination for changes" Margin="0,8,0,0"/>
                                 <TextBlock Text="Routine checks use file size and timestamps. Changed files are verified before replacement."
                                            TextWrapping="Wrap" Opacity="0.75" Margin="22,3,0,0"/>
                                 <CheckBox x:Name="VerboseBox" ToolTip="Show the latest completed file change during a run. Reports always list completed file changes." Content="Show live file changes" Checked="Verbose_Changed" Unchecked="Verbose_Changed" Margin="0,8,0,0"/>
@@ -177,7 +178,7 @@
                                          ToolTip="Wait this many seconds to group changes before checking." Padding="8" Width="140" HorizontalAlignment="Left"/>
                                 <TextBlock Text="Periodic check (seconds, 5–3600)" Margin="0,12,0,4"/>
                                 <TextBox x:Name="ScanBox" AutomationProperties.Name="Periodic check in seconds"
-                                         ToolTip="Time between checks for missed changes." Padding="8" Width="140" HorizontalAlignment="Left"/>
+                                         ToolTip="Time between watcher health checks and fallback scans for unwatched folders or junctions." Padding="8" Width="140" HorizontalAlignment="Left"/>
                                 <TextBlock Text="Full verification (minutes, 1–1440)" Margin="0,12,0,4"/>
                                 <TextBox x:Name="VerifyBox" AutomationProperties.Name="Full verification in minutes"
                                          ToolTip="Time between full content verification passes." Padding="8" Width="140" HorizontalAlignment="Left"/>

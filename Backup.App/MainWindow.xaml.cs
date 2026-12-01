@@ -50,7 +50,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { throw new InvalidDataException($"Could not load settings from {path}. The file was not changed.\n\n{ex.Message}", ex); }
         RestorePosition();
-        MonitorBox.IsChecked = settings.Monitor; VerboseBox.IsChecked = settings.Verbose;
+        VerboseBox.IsChecked = settings.Verbose;
         DebounceBox.Text = settings.DebounceSeconds.ToString(); ScanBox.Text = settings.ScanSeconds.ToString(); VerifyBox.Text = settings.VerifyMinutes.ToString();
         if (isolated)
         {
@@ -86,16 +86,16 @@ public partial class MainWindow : Window
     private void StartMonitor()
     {
         var hasEnabledJobs = settings.Jobs.Any(job => job.Enabled);
+        var hasWatchedJobs = settings.Jobs.Any(job => job.Enabled && settings.Watches(job));
         if (hasEnabledJobs)
         {
-            monitor = new BackupMonitor(settings with { Monitor = settings.Monitor && !paused },
-                report => Dispatcher.BeginInvoke(() => Receive(report)));
-            StatusText.Text = settings.Monitor && !paused
+            monitor = new BackupMonitor(settings, report => Dispatcher.BeginInvoke(() => Receive(report)), paused);
+            StatusText.Text = hasWatchedJobs && !paused
                 ? "Monitoring is active"
                 : (paused ? "Monitoring paused" : "Monitoring is off") + " · Manual runs are available";
         }
         else StatusText.Text = settings.Jobs.Length > 0 ? "All saved jobs are inactive" : "Add a job to get started";
-        PauseButton.IsEnabled = settings.Monitor && hasEnabledJobs;
+        PauseButton.IsEnabled = hasWatchedJobs;
         PauseButton.Content = paused ? "Resume monitoring" : "Pause monitoring";
     }
     private void Receive(BackupReport report)
@@ -299,7 +299,7 @@ public partial class MainWindow : Window
         // A new job remains a draft until saved; it never reaches the engine with empty paths.
         if (draftJob is null)
         {
-            draftJob = new BackupJob { Name = "New backup" };
+            draftJob = new BackupJob { Name = "New backup", WatchChanges = false };
             var jobs = settings.Jobs.ToList();
             jobs.Insert(JobsList.SelectedIndex < 0 ? jobs.Count : JobsList.SelectedIndex + 1, draftJob);
             ShowJobs(jobs.ToArray(), draftJob.Id);
@@ -376,6 +376,7 @@ public partial class MainWindow : Window
     private void ShowJobOptions(BackupJob? job)
     {
         EnabledBox.IsChecked = job?.Enabled == true;
+        WatchChangesBox.IsChecked = job is not null && settings.Watches(job);
         FastComparisonRadio.IsChecked = job?.FastComparison == true;
         ShaComparisonRadio.IsChecked = job?.FastComparison != true;
         MirrorRadio.IsChecked = job?.Mirror == true;
@@ -394,13 +395,14 @@ public partial class MainWindow : Window
     private BackupJob ReadJobOptions(BackupJob job) => job with
     {
         Enabled = EnabledBox.IsChecked == true, Mirror = MirrorRadio.IsChecked == true,
+        WatchChanges = (WatchChangesBox.IsChecked == true) == settings.Watches(job) ? job.WatchChanges : WatchChangesBox.IsChecked == true,
         Junctions = JunctionBox.IsChecked == true, FastComparison = FastComparisonRadio.IsChecked == true
     };
     private async void SaveSettings_Click(object sender, RoutedEventArgs e)
     {
         if (busy) return;
         if (!int.TryParse(DebounceBox.Text, out var debounce) || !int.TryParse(ScanBox.Text, out var scan) || !int.TryParse(VerifyBox.Text, out var verify)) { Error("Enter whole numbers for the monitoring intervals."); return; }
-        var next = settings with { Monitor = MonitorBox.IsChecked == true, Verbose = VerboseBox.IsChecked == true, DebounceSeconds = debounce, ScanSeconds = scan, VerifyMinutes = verify };
+        var next = settings with { Verbose = VerboseBox.IsChecked == true, DebounceSeconds = debounce, ScanSeconds = scan, VerifyMinutes = verify };
         if (next != settings && !await ApplyAsync(next, (JobsList.SelectedItem as BackupJob)?.Id))
             return;
         if (StartupBox.IsEnabled && (StartupBox.IsChecked == true) != startupEnabled)
@@ -532,7 +534,7 @@ public partial class MainWindow : Window
     private async void Pause_Click(object sender, RoutedEventArgs e) => await TogglePause();
     private async Task TogglePause()
     {
-        if (busy || !settings.Monitor || monitor is null) return;
+        if (busy || monitor is null || !settings.Jobs.Any(job => job.Enabled && settings.Watches(job))) return;
         busy = true;
         try { paused = !paused; if (monitor is not null) { await monitor.DisposeAsync(); monitor = null; } StartMonitor(); }
         catch (Exception ex) { Error(ex.Message); }
