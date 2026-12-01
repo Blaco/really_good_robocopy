@@ -17,7 +17,7 @@ public partial class App : System.Windows.Application
                 if (e.Args[i].Equals("--settings", StringComparison.OrdinalIgnoreCase))
                     settings = i + 1 < e.Args.Length ? e.Args[++i] : throw new ArgumentException("--settings requires a file path.");
             var isolated = settings is not null;
-            settings = Path.GetFullPath(settings ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ReallyGoodRobocopy", "settings.json"));
+            settings = Path.GetFullPath(settings ?? Path.Combine(AppContext.BaseDirectory, "settings.json"));
             if (isolated && !Path.GetFileName(settings).Equals("settings.json", StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("An isolated profile path must end with settings.json.");
             var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(settings.ToUpperInvariant())));

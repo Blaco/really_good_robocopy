@@ -8,7 +8,7 @@ using ReallyGoodRobocopy.Core;
 var fixture = Path.Combine(AppContext.BaseDirectory, "fixtures", Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(fixture);
 Console.WriteLine($"Fixture root: {fixture}");
-var engine = new BackupEngine(Path.Combine(fixture, "stored-versions"));
+var engine = new BackupEngine();
 var passed = 0;
 var failed = 0;
 
@@ -278,7 +278,7 @@ Check("Hard links to source files are left untouched during copy and mirror", ()
     Assert(File.Exists(Path.Combine(job.Destination, "backup-only.txt")), "Mirror altered link count");
 });
 
-Check("A nonempty unregistered destination cannot be adopted or overwritten, even with paths reversed", () =>
+Check("Mirror refuses an unregistered populated destination even with paths reversed", () =>
 {
     var job = Job("unowned") with { Mirror = true };
     Put(job.Source, "common.txt", "older backup");
@@ -288,7 +288,7 @@ Check("A nonempty unregistered destination cannot be adopted or overwritten, eve
     Bad(engine.Run(Settings(job), job.Id));
     Assert(before.OrderBy(item => item.Key).SequenceEqual(HashTree(job.Destination).OrderBy(item => item.Key)),
         "Unowned directory was altered");
-    var reversed = job with { Source = job.Destination, Destination = job.Source, Mirror = false };
+    var reversed = job with { Source = job.Destination, Destination = job.Source };
     Bad(engine.Run(Settings(reversed), reversed.Id));
     Assert(File.ReadAllText(Path.Combine(job.Source, "common.txt")) == "older backup", "Unowned tree was overwritten");
 });
@@ -316,9 +316,9 @@ Check("Ownership prevents a recreated source or copied destination from being mi
     Assert(File.Exists(Path.Combine(clonedDestination, "unique.txt")), "A copied marker let mirror prune a different destination");
 });
 
-Check("Resume verifies an existing backup, skips matching content, preserves older copies and keeps extras", () =>
+Check("Additive mode automatically adopts an existing backup, skips matches, updates changed files and keeps extras", () =>
 {
-    var job = Job("resume-existing") with { ResumeExistingBackup = true, Filters = ["Cache"] };
+    var job = Job("resume-existing") with { Filters = ["Cache"] };
     Put(job.Source, "match.txt", "same");
     Put(job.Source, "nested/changed.txt", "new");
     Put(job.Source, "missing.txt", "missing");
@@ -337,18 +337,15 @@ Check("Resume verifies an existing backup, skips matching content, preserves old
     Assert(result.Verified && result.Copied == 2 && result.Removed == 0, result.Message);
     Assert(File.GetLastWriteTimeUtc(matching) == matchingTime, "Matching file was overwritten");
     Assert(Hash(changed) == Hash(master), "Changed file was missed despite matching metadata");
-    var old = Directory.EnumerateFiles(Path.Combine(fixture, "stored-versions", job.Id.ToString("N")), "changed.txt", SearchOption.AllDirectories).Single();
-    Assert(File.ReadAllText(old) == "old", "Previous backup was lost");
     Assert(File.ReadAllText(Path.Combine(job.Destination, "only-in-backup.txt")) == "keep", "Destination-only file was removed");
     Assert(File.ReadAllText(Path.Combine(job.Destination, "Cache", "ignored.txt")) == "previous filtered content", "Excluded backup was altered");
     Assert(Ok(engine.Run(Settings(job), job.Id)).Copied == 0, "An unchanged backup was recopied");
-    Bad(engine.Run(Settings(job with { Mirror = true }), job.Id));
-    Assert(File.Exists(old) && File.Exists(Path.Combine(job.Destination, "only-in-backup.txt")), "Mirror conflict removed files");
+    Assert(File.Exists(Path.Combine(job.Destination, "only-in-backup.txt")), "Another additive run removed files");
 });
 
 Check("Fast comparison skips matching metadata, then full verification repairs hidden changes safely", () =>
 {
-    var job = Job("fast-resume") with { ResumeExistingBackup = true, FastComparison = true };
+    var job = Job("fast-resume") with { FastComparison = true };
     Put(job.Source, "same-metadata.txt", "good");
     Put(job.Destination, "same-metadata.txt", "bad!");
     var source = Path.Combine(job.Source, "same-metadata.txt");
@@ -358,50 +355,27 @@ Check("Fast comparison skips matching metadata, then full verification repairs h
     Assert(fast.Copied == 0 && !fast.Verified && File.ReadAllText(destination) == "bad!", "Fast comparison did not use metadata");
     var verified = Ok(engine.Run(Settings(job), job.Id, verify: true));
     Assert(verified.Copied == 1 && verified.Verified && File.ReadAllText(destination) == "good", "Full verification missed hidden difference");
-    var archive = Directory.EnumerateFiles(Path.Combine(fixture, "stored-versions", job.Id.ToString("N")), "same-metadata.txt", SearchOption.AllDirectories).Single();
-    Assert(File.ReadAllText(archive) == "bad!" && File.ReadAllText(source) == "good", "Previous backup or original was changed");
+    Assert(File.ReadAllText(source) == "good", "The original was changed");
 });
 
-Check("Resume fails safely when the previous version cannot be preserved", () =>
+Check("A failed replacement keeps the current backup and a retry publishes the latest source", () =>
 {
-    var job = Job("resume-blocked") with { ResumeExistingBackup = true };
-    Put(job.Source, "changed.txt", "new");
-    Put(job.Destination, "changed.txt", "old");
-    var old = Path.Combine(job.Destination, "changed.txt");
-    var sourceOriginals = HashTree(job.Source);
-    var versionRoot = Directory.CreateDirectory(Path.Combine(fixture, "stored-versions")).FullName;
-    Junction(Path.Combine(versionRoot, job.Id.ToString("N")), job.Source);
-    Bad(engine.Run(Settings(job), job.Id));
-    Assert(File.ReadAllText(old) == "old", "The previous backup was replaced before it could be preserved");
-    Assert(sourceOriginals.SequenceEqual(HashTree(job.Source)), "The version junction redirected writes into the source");
-    Assert(!Directory.EnumerateFiles(job.Destination, "*.partial").Any(), "Failed resume left a staged file");
-});
-
-Check("Replacement retries reuse verified archives across restarts and preserve distinct contents", () =>
-{
-    var job = Job("archive-retry") with { ResumeExistingBackup = true };
+    var job = Job("replace-retry");
     Put(job.Source, "data.txt", "old1");
     Ok(engine.Run(Settings(job), job.Id));
     var backup = Path.Combine(job.Destination, "data.txt");
-    var archived = Path.Combine(fixture, "stored-versions", job.Id.ToString("N"));
-    var time = File.GetLastWriteTimeUtc(backup);
     File.SetAttributes(backup, FileAttributes.ReadOnly);
     Put(job.Source, "data.txt", "new1");
-    Bad(engine.Run(Settings(job), job.Id));
-    var restarted = new BackupEngine(Path.Combine(fixture, "stored-versions"));
-    Bad(restarted.Run(Settings(job), job.Id));
-    Assert(Directory.GetFiles(archived, "data.txt", SearchOption.AllDirectories).Length == 1, "Previous version was duplicated");
-    Assert(File.ReadAllText(backup) == "old1", "Failed replacement changed the backup");
+    try
+    {
+        Bad(engine.Run(Settings(job), job.Id));
+        Assert(File.ReadAllText(backup) == "old1", "Failed replacement changed the backup");
+    }
+    finally { File.SetAttributes(backup, FileAttributes.Normal); }
 
-    File.SetAttributes(backup, FileAttributes.Normal);
-    File.WriteAllText(backup, "old2");
-    File.SetLastWriteTimeUtc(backup, time);
-    File.SetAttributes(backup, FileAttributes.ReadOnly);
-    Bad(restarted.Run(Settings(job), job.Id));
-    Bad(restarted.Run(Settings(job), job.Id));
-    var contents = Directory.GetFiles(archived, "data.txt", SearchOption.AllDirectories).Select(File.ReadAllText).Order().ToArray();
-    Assert(contents.SequenceEqual(["old1", "old2"]), "Different bytes with matching metadata were not preserved exactly once");
-    Assert(File.ReadAllText(backup) == "old2", "Failed retry changed the destination");
+    var restarted = new BackupEngine();
+    Assert(Ok(restarted.Run(Settings(job), job.Id)).Copied == 1, "Retry did not publish a replacement");
+    Assert(File.ReadAllText(backup) == "new1", "Retry did not use the latest source");
 });
 
 Check("A drive-letter alias cannot hide an overlap, and an aliased source root can be backed up", () =>

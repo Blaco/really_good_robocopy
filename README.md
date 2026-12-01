@@ -13,7 +13,7 @@ To keep a job saved without running it, clear **Enable this job** in **Job setup
 
 **Fast comparison** is a per-job option. It treats files with matching size and modification time as unchanged, including on the first check of an existing backup. It can miss changes that preserve both values until the next scheduled SHA-256 verification. Use **Verify selected job with SHA-256** to request a full content check at any time. Changed and missing files are still staged and verified before publication.
 
-To continue an existing backup, use its existing destination, select **Keep extra files in the destination**, and enable **Resume existing backup**. The first run uses SHA-256 unless Fast comparison is enabled. Matching files stay in place and backup-only entries are kept. Before replacing a changed backup, the app saves and verifies its previous copy in **Really Good Robocopy\Previous versions** at the root of the backup drive, grouped by job. A retry reuses a verified previous copy when it matches. If the previous copy cannot be saved, the replacement fails and the existing backup remains in place. Previous copies use additional storage and the app keeps them.
+In **Keep extra files in the destination** mode, the app automatically reuses a populated backup folder. When first adopting a populated folder, the app uses SHA-256 unless Fast comparison is enabled. Matching files stay in place and backup-only entries are kept. For a changed file at the same relative path, the app verifies a staged copy of the current source and then replaces the destination copy.
 
 The legacy PowerShell entry point launches the app in the notification area so existing Task Scheduler arguments still work once pointed to this checkout. Use either Task Scheduler or the app’s sign-in option. The launcher requires ordinary user permissions.
 
@@ -27,7 +27,7 @@ The legacy PowerShell entry point launches the app in the notification area so e
 
 ## Source protection and scope
 
-The engine opens sources for reading. It resolves local Windows volume paths, refuses a destination that overlaps any configured source or another destination, and accepts a populated destination only when the job explicitly resumes an existing backup or that destination is already registered. Its ownership marker binds the destination to the job and the physical source and destination directories. A newly created folder at an old source path cannot trigger pruning of the prior backup. Keep the marker in place and reserve the destination for the app, especially in mirror mode.
+The engine opens sources for reading. It resolves local Windows volume paths and refuses a destination that overlaps any configured source or another destination. A populated destination in mirror mode must already be registered to the job. The ownership marker binds the destination to the job and the physical source and destination directories. A newly created folder at an old source path cannot trigger pruning of the prior backup. Keep the marker in place and reserve the destination for the app, especially in mirror mode.
 
 Destination reparse points are blocked. Source junctions are skipped by default. When enabled, they are copied as regular folders, and loops and any overlap with a configured destination are blocked. File symlinks, cloud placeholders, and encrypted EFS files require a different backup method. Hard-linked destination entries are left untouched when replacement or pruning would be required.
 
@@ -52,5 +52,9 @@ Use the .NET 10 SDK on Windows. Publish to an empty folder to get one self-conta
 dotnet publish .\Backup.App\Backup.App.csproj -c Release -r win-x64 --self-contained true -o .\artifacts\app
 dotnet run --project .\Backup.Tests\Backup.Tests.csproj -c Release
 ```
+
+Settings and window position are stored together in `settings.json` next to the executable. The app creates this file on first launch. Keep it when replacing the executable.
+
+If you are upgrading from GUI v1.0.1 or earlier, copy `settings.json` from `%LOCALAPPDATA%\ReallyGoodRobocopy` next to the new executable before opening it. You can also copy `window-position.json` from the same folder to carry over the saved placement. The new app reads that placement and saves it in `settings.json`.
 
 The test harness creates its own disposable fixtures under its build output. It covers content and hashes across file types, filters, file locks and retries, source and destination watchers, missed-event recovery, mirror behavior, and source-alias safeguards. In the GUI, `--settings <folder>\settings.json` opens a separate test profile with the Windows sign-in option disabled.

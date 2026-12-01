@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 
@@ -21,10 +20,6 @@ public sealed class BackupEngine
     private sealed class UnsafeLayoutException(string message) : IOException(message);
     private readonly SemaphoreSlim runLock = new(1, 1);
     private readonly Dictionary<string, FileStamp> matchingContent = new(Names);
-    private readonly string? versionsRoot;
-
-    public BackupEngine(string? versionsRoot = null) => this.versionsRoot = versionsRoot;
-
     internal static bool IsInternalDestinationPath(string relative)
     {
         var name = Path.GetFileName(relative);
@@ -75,25 +70,12 @@ public sealed class BackupEngine
 
             var source = sources[jobId];
             var destination = destinations[jobId];
-            var volumeEnd = destination.IndexOf('}');
-            var versions = job.ResumeExistingBackup
-                ? Path.Combine(versionsRoot is null
-                        ? Path.Combine(destination[..(volumeEnd + 2)], "Really Good Robocopy", "Previous versions")
-                        : WindowsPaths.Resolve(versionsRoot, pins), job.Id.ToString("N"))
-                : null;
-            if (versions is not null)
-            {
-                versions = WindowsPaths.ResolvePhysical(versions, pins);
-                if (sources.Values.Any(path => WindowsPaths.Overlap(versions, path)) ||
-                    destinations.Values.Any(path => WindowsPaths.Overlap(versions, path)))
-                    throw new IOException("The previous versions folder overlaps a configured source or destination.");
-            }
             if (sources.Values.Any(path => WindowsPaths.Overlap(destination, path)) ||
                 destinations.Any(pair => pair.Key != jobId && WindowsPaths.Overlap(destination, pair.Value)))
                 throw new IOException("The destination overlaps a configured source or another backup destination.");
 
             var filters = new HashSet<string>(job.Filters, Names) { "$Recycle.Bin", "System Volume Information" };
-            var protectedDestinations = versions is null ? destinations.Values.ToArray() : destinations.Values.Append(versions).ToArray();
+            var protectedDestinations = destinations.Values.ToArray();
             foreach (var other in settings.Jobs.Where(item => item.Id != jobId && item.Junctions && sources.ContainsKey(item.Id)))
             {
                 var issues = new List<string>();
@@ -126,10 +108,8 @@ public sealed class BackupEngine
             using var sourceRoot = WindowsPaths.OpenDirectory(source);
             using var destinationRoot = WindowsPaths.OpenDirectory(destination);
             using var ownership = BindDestination(destination, new(job.Id, source, WindowsPaths.FileIdentity(sourceRoot),
-                destination, WindowsPaths.FileIdentity(destinationRoot)), job.ResumeExistingBackup, out var registering);
-            if (targeted && registering)
-                throw new IOException("The backup registration changed. A full check is required.");
-            verify |= registering && job.ResumeExistingBackup && !job.FastComparison;
+                destination, WindowsPaths.FileIdentity(destinationRoot)), job.Mirror, targeted, out var adoptedExisting);
+            verify |= adoptedExisting && !job.FastComparison;
             var comparison = verify ? "Full SHA-256 verification" : job.FastComparison ? "Fast comparison" : "Routine check";
             Action<string>? fileStatus = status is null ? null : message => status($"{comparison} · {copied} transferred · {message}");
             var dirty = new HashSet<string>(changedPaths, Names);
@@ -150,7 +130,7 @@ public sealed class BackupEngine
                     }
                     sourceDirectory.Hold(Path.GetDirectoryName(entry.Path)!);
                     destinationDirectory.Hold(Path.GetDirectoryName(target)!, create: true);
-                    var change = CopyFile(entry, target, relative, versions, verify || WasChanged(relative, dirty), cancellation, fileStatus);
+                    var change = CopyFile(entry, target, relative, verify || WasChanged(relative, dirty), cancellation, fileStatus);
                     if (change is { } kind)
                     {
                         copied++;
@@ -229,14 +209,17 @@ public sealed class BackupEngine
         return true;
     }
 
-    private static FileStream BindDestination(string destination, Ownership expected, bool resumeExisting, out bool registering)
+    private static FileStream BindDestination(string destination, Ownership expected, bool mirror, bool targeted, out bool adoptedExisting)
     {
         var marker = Path.Combine(destination, OwnerFile);
-        registering = WindowsPaths.AttributesIfPresent(marker) is null;
-        if (registering)
+        adoptedExisting = false;
+        if (WindowsPaths.AttributesIfPresent(marker) is null)
         {
-            if (!resumeExisting && Directory.EnumerateFileSystemEntries(destination).Any())
-                throw new IOException("This destination is not registered. Choose an empty folder or enable Resume existing backup for this job.");
+            if (targeted)
+                throw new IOException("The backup registration changed. A full check is required.");
+            adoptedExisting = Directory.EnumerateFileSystemEntries(destination).Any();
+            if (mirror && adoptedExisting)
+                throw new IOException("Mirror mode requires an empty destination or one already registered to this job.");
             var output = WindowsPaths.NewStream(marker);
             try
             {
@@ -346,7 +329,7 @@ public sealed class BackupEngine
         return false;
     }
 
-    private BackupChangeKind? CopyFile(SourceEntry entry, string target, string relative, string? versions, bool verify,
+    private BackupChangeKind? CopyFile(SourceEntry entry, string target, string relative, bool verify,
         CancellationToken cancellation, Action<string>? status)
     {
         var source = entry.Path;
@@ -382,68 +365,14 @@ public sealed class BackupEngine
             }
         }
 
-        Action? archive = versions is not null && targetId is { } id
-            ? () => ArchiveBackup(target, id, versions, relative, cancellation)
-            : null;
         status?.Invoke($"Copying and verifying: {relative}");
-        WriteVerifiedFile(source, original, target, targetId, cancellation, archive);
+        WriteVerifiedFile(source, original, target, targetId, cancellation);
         matchingContent.Remove(target);
         return targetId is null ? BackupChangeKind.Copied : BackupChangeKind.Updated;
     }
 
-    private static void ArchiveBackup(string backup, WindowsPaths.Identity id, string versions,
-        string relative, CancellationToken cancellation)
-    {
-        WindowsPaths.RequireSingleLink(backup, id);
-        using var previous = WindowsPaths.ReadFile(backup, id, requireExactPath: true);
-        using var archiveDirectory = new DirectoryLease();
-        var modified = File.GetLastWriteTimeUtc(previous.SafeFileHandle);
-        var created = File.GetCreationTimeUtc(previous.SafeFileHandle);
-        var version = FormattableString.Invariant($"{modified:yyyyMMdd-HHmmss.fffffff}-{id.Volume:x8}-{id.File:x16}-{created.Ticks:x}-{previous.Length:x}");
-        var archived = Path.Combine(versions, version, relative);
-        archiveDirectory.Hold(Path.GetDirectoryName(archived)!, create: true);
-        if (WindowsPaths.AttributesIfPresent(archived) is not null)
-        {
-            if (ArchiveMatches(backup, previous, archived, cancellation))
-                return;
-
-            // A file can have different bytes or streams with the same metadata.
-            var contentId = ArchiveContentId(backup, previous, cancellation);
-            archived = Path.Combine(versions, version + "-" + contentId, relative);
-            archiveDirectory.Hold(Path.GetDirectoryName(archived)!, create: true);
-            if (WindowsPaths.AttributesIfPresent(archived) is not null)
-            {
-                if (ArchiveMatches(backup, previous, archived, cancellation))
-                    return;
-                throw new IOException($"The previous version does not match its stored contents: {archived}");
-            }
-        }
-        WriteVerifiedFile(backup, previous, archived, null, cancellation);
-    }
-
-    private static bool ArchiveMatches(string backup, FileStream previous, string archived, CancellationToken cancellation)
-    {
-        using var saved = WindowsPaths.ReadFile(archived, requireExactPath: true);
-        previous.Position = 0;
-        return previous.Length == saved.Length && StreamsMatch(backup, previous, archived, saved, cancellation);
-    }
-
-    private static string ArchiveContentId(string backup, FileStream previous, CancellationToken cancellation)
-    {
-        previous.Position = 0;
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData(Digest(previous, cancellation));
-        foreach (var stream in WindowsPaths.NamedStreams(backup).Order(Names))
-        {
-            using var input = WindowsPaths.ReadFile(backup + stream);
-            hash.AppendData(SHA256.HashData(Encoding.Unicode.GetBytes(stream)));
-            hash.AppendData(Digest(input, cancellation));
-        }
-        return Convert.ToHexString(hash.GetHashAndReset());
-    }
-
     private static void WriteVerifiedFile(string source, FileStream original, string target,
-        WindowsPaths.Identity? targetId, CancellationToken cancellation, Action? beforeReplace = null)
+        WindowsPaths.Identity? targetId, CancellationToken cancellation)
     {
         var stage = Path.Combine(Path.GetDirectoryName(target)!, $".rgr-{Guid.NewGuid():N}.partial");
         WindowsPaths.Identity? stageId = null;
@@ -463,8 +392,6 @@ public sealed class BackupEngine
                 File.SetCreationTimeUtc(staged.SafeFileHandle, File.GetCreationTimeUtc(original.SafeFileHandle));
                 File.SetLastWriteTimeUtc(staged.SafeFileHandle, File.GetLastWriteTimeUtc(original.SafeFileHandle));
             }
-            cancellation.ThrowIfCancellationRequested();
-            beforeReplace?.Invoke();
             cancellation.ThrowIfCancellationRequested();
             if (WindowsPaths.AttributesIfPresent(target) is { } current)
             {

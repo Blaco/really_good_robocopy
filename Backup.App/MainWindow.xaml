@@ -36,8 +36,9 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
                 <TextBlock Text="Backup jobs" FontWeight="SemiBold" Margin="2,0,0,10"/>
-                <ListBox x:Name="JobsList" Grid.Row="1" SelectionChanged="Jobs_SelectionChanged"
-                         AutomationProperties.Name="Backup jobs" ToolTip="Select a job to view or edit its settings." ToolTipService.ShowOnDisabled="True">
+                <ListBox x:Name="JobsList" Grid.Row="1" SelectionChanged="Jobs_SelectionChanged" AllowDrop="True"
+                         PreviewMouseLeftButtonDown="Jobs_MouseDown" PreviewMouseMove="Jobs_MouseMove" DragOver="Jobs_DragOver" Drop="Jobs_Drop"
+                         AutomationProperties.Name="Backup jobs" ToolTip="Select a job to edit it. Drag a saved job above or below another to change the order." ToolTipService.ShowOnDisabled="True">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <DockPanel ToolTip="{Binding Source}">
@@ -91,18 +92,14 @@
                                     <TextBox x:Name="DestinationBox" Padding="8" AutomationProperties.Name="Destination folder"
                                              ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                                 </DockPanel>
-                                <TextBlock Text="Use an empty destination for a new backup, or enable Resume existing backup below."
-                                           TextWrapping="Wrap" Opacity="0.75" Margin="0,0,0,14"/>
 
                                 <TextBlock Text="Backup behavior" FontWeight="SemiBold"/>
                                 <CheckBox x:Name="EnabledBox" Content="Enable this job" Margin="0,4,0,3"
                                           ToolTip="Inactive jobs stay saved and are skipped by automatic and manual backups."/>
                                 <RadioButton x:Name="AdditiveRadio" GroupName="mode" Content="Keep extra files in the destination"
-                                             ToolTip="Keep files that exist only in the destination." Margin="0,4,0,0" IsChecked="True"/>
+                                             ToolTip="Reuse the destination, update changed files, and keep files that exist only in the destination." Margin="0,4,0,0" IsChecked="True"/>
                                 <RadioButton x:Name="MirrorRadio" GroupName="mode"
                                              Content="Mirror source (remove destination-only files)" ToolTip="Remove destination entries absent from the source after a successful check." Margin="0,2,0,0"/>
-                                <CheckBox x:Name="ResumeExistingBox" Content="Resume existing backup" Margin="0,5,0,0"
-                                          ToolTip="Keep destination-only files and save the previous copy before replacing a changed file. Available with Keep extra files."/>
                                 <CheckBox x:Name="JunctionBox" Content="Follow folder junctions" ToolTip="Include folder junction targets when they can be safely resolved." Margin="0,5,0,0"/>
                                 <CheckBox x:Name="FastComparisonBox" Content="Fast comparison"
                                           ToolTip="Skip hashing files with matching size and modification time. Scheduled and manual SHA-256 verification can detect hidden changes."
@@ -125,7 +122,12 @@
 
                 <TabItem Header="Activity" ToolTip="See backup results, errors, and detailed file activity.">
                     <DockPanel Margin="12,16">
-                        <TextBlock x:Name="LatestChange" DockPanel.Dock="Top" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock DockPanel.Dock="Top" Text="Live activity" FontWeight="SemiBold" FontSize="16"/>
+                        <TextBlock x:Name="LiveStatus" DockPanel.Dock="Top" Text="No job is running." TextWrapping="Wrap" Margin="0,6,0,4"/>
+                        <ListBox x:Name="LiveChanges" DockPanel.Dock="Top" MaxHeight="115" Margin="0,0,0,12"
+                                 ToolTip="Recent completed file changes during this run. Enable live file changes in Settings to show them."
+                                 AutomationProperties.Name="Recent live file changes"/>
+                        <TextBlock DockPanel.Dock="Top" Text="Completed runs" FontWeight="SemiBold" FontSize="16"/>
                         <ListBox x:Name="ActivityList" DockPanel.Dock="Top" MaxHeight="180" Margin="0,6,0,12"
                                  AutomationProperties.Name="Completed backup runs" SelectionChanged="Activity_SelectionChanged"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -138,6 +140,7 @@
                         </ListBox>
                         <TextBlock x:Name="ActivityChangeHeading" DockPanel.Dock="Top" Margin="0,0,0,6"
                                    Text="Select a run to see its file changes."/>
+                        <Button DockPanel.Dock="Top" Content="Copy selected report" Click="CopyReport_Click" HorizontalAlignment="Left" Margin="0,0,0,8" ToolTip="Copy the selected run summary, file changes, and any issues to the clipboard."/>
                         <Expander x:Name="ActivityIssues" DockPanel.Dock="Bottom" Header="Issues from this run" Visibility="Collapsed" Margin="0,8,0,0">
                             <TextBox x:Name="ActivityIssue" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="130"
                                      VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Run issues"/>

@@ -10,15 +10,18 @@ using Forms = System.Windows.Forms;
 namespace ReallyGoodRobocopy.App;
 public partial class MainWindow : Window
 {
-    private sealed record SettingsDocument(string Format, BackupSettings Settings);
+    private sealed record SettingsDocument(string Format, BackupSettings Settings, WindowPosition? WindowPosition = null);
     private sealed record WindowPosition(double Left, double Top, double Width, double Height, bool Maximized);
     private const string SettingsFormat = "ReallyGoodRobocopy/1";
     private readonly string settingsPath;
     private BackupSettings settings = new();
+    private WindowPosition? windowPosition;
     private BackupMonitor? monitor;
     private readonly Forms.NotifyIcon tray;
     private readonly Dictionary<Guid, BackupReport> lastReports = new();
     private sealed record ActivityRun(string Summary, BackupReport Report);
+    private System.Windows.Point dragStart;
+    private Guid? dragJob;
     private bool paused, quitting, busy, selecting, startupEnabled;
     private bool loadingSettings = true;
     private const string RunName = "Really Good Robocopy";
@@ -29,7 +32,6 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         settingsPath = path;
-        RestorePosition();
         try
         {
             if (File.Exists(path))
@@ -38,10 +40,13 @@ public partial class MainWindow : Window
                 if (document is not { Format: SettingsFormat, Settings: not null })
                     throw new InvalidDataException("Choose an app settings file or a new profile location.");
                 settings = document.Settings;
+                windowPosition = document.WindowPosition;
             }
             settings.Validate();
+            if (!File.Exists(path)) WriteSettings(settings);
         }
         catch (Exception ex) { throw new InvalidDataException($"Could not load settings from {path}. The file was not changed.\n\n{ex.Message}", ex); }
+        RestorePosition();
         MonitorBox.IsChecked = settings.Monitor; VerboseBox.IsChecked = settings.Verbose;
         DebounceBox.Text = settings.DebounceSeconds.ToString(); ScanBox.Text = settings.ScanSeconds.ToString(); VerifyBox.Text = settings.VerifyMinutes.ToString();
         if (isolated)
@@ -91,14 +96,16 @@ public partial class MainWindow : Window
         if (job is not { Enabled: true }) return;
         if (report.State is "Checking" or "Progress")
         {
-            if (report.State == "Checking") LatestChange.Text = "";
+            if (report.State == "Checking") LiveChanges.Items.Clear();
+            LiveStatus.Text = $"{job.Label} · {report.Message}";
             StatusText.Text = $"{job.Label}: {report.Message}";
             StatusText.ToolTip = StatusText.Text;
             return;
         }
         if (report.State == "Detail")
         {
-            LatestChange.Text = report.Message;
+            LiveChanges.Items.Insert(0, report.Message);
+            if (LiveChanges.Items.Count > 100) LiveChanges.Items.RemoveAt(LiveChanges.Items.Count - 1);
             return;
         }
 
@@ -108,7 +115,7 @@ public partial class MainWindow : Window
         var counts = $"{report.Copied - updated} copied · {updated} updated · {report.Removed} removed";
         StatusText.Text = $"{job.Label} · {report.State} · {counts}";
         StatusText.ToolTip = StatusText.Text;
-        LatestChange.Text = "";
+        LiveStatus.Text = $"{job.Label} · {report.State} · {counts}";
         if (report.Changes.Count == 0 && prior?.State == report.State && prior.Message == report.Message && !report.Verified)
             return;
         var followLatest = ActivityList.SelectedIndex <= 0;
@@ -128,6 +135,16 @@ public partial class MainWindow : Window
         ActivityIssue.Text = report?.State == "Needs attention" ? report.Message : "";
         ActivityIssues.Visibility = ActivityIssue.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
+    private void CopyReport_Click(object sender, RoutedEventArgs e)
+    {
+        if (ActivityList.SelectedItem is not ActivityRun run) return;
+        var lines = new List<string> { run.Summary, "", "File changes:" };
+        if (run.Report.Changes.Count == 0) lines.Add("None");
+        else lines.AddRange(run.Report.Changes.Select(change => $"{change.Kind}: {change.Path}"));
+        if (run.Report.State == "Needs attention") { lines.Add(""); lines.Add("Issues: " + run.Report.Message); }
+        try { System.Windows.Clipboard.SetText(string.Join(Environment.NewLine, lines)); }
+        catch (System.Runtime.InteropServices.ExternalException) { StatusText.Text = "Could not access the clipboard. Try again."; }
+    }
     private void RefreshJobs(Guid? selected)
     {
         selecting = true;
@@ -142,13 +159,62 @@ public partial class MainWindow : Window
         NameBox.Text = job?.Name ?? ""; SourceBox.Text = job?.Source ?? ""; DestinationBox.Text = job?.Destination ?? "";
         FiltersBox.Text = job is null ? "" : string.Join(", ", job.Filters);
         EnabledBox.IsChecked = job?.Enabled == true;
-        ResumeExistingBox.IsChecked = job?.ResumeExistingBackup == true;
         FastComparisonBox.IsChecked = job?.FastComparison == true;
         MirrorRadio.IsChecked = job?.Mirror == true; AdditiveRadio.IsChecked = job?.Mirror != true; JunctionBox.IsChecked = job?.Junctions == true;
         if (job is { Enabled: false }) StatusText.Text = $"{job.Label}: Inactive";
         else if (job is not null && lastReports.TryGetValue(job.Id, out var report)) StatusText.Text = $"{job.Label}: {report.State} — {report.Message.Replace(Environment.NewLine, " ")}";
     }
     private void Jobs_SelectionChanged(object sender, SelectionChangedEventArgs e) { if (!selecting) LoadJob(); }
+    private void Jobs_MouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        dragStart = e.GetPosition(JobsList);
+        var item = ItemsControl.ContainerFromElement(JobsList, e.OriginalSource as DependencyObject) as ListBoxItem;
+        dragJob = (item?.DataContext as BackupJob)?.Id;
+    }
+    private void Jobs_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (busy || e.LeftButton != System.Windows.Input.MouseButtonState.Pressed || dragJob is not Guid id ||
+            !settings.Jobs.Any(j => j.Id == id) || JobsList.Items.Count != settings.Jobs.Length) return;
+        var point = e.GetPosition(JobsList);
+        if (Math.Abs(point.X - dragStart.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(point.Y - dragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        dragJob = null;
+        System.Windows.DragDrop.DoDragDrop(JobsList, new System.Windows.DataObject("RgrJobId", id.ToString()), System.Windows.DragDropEffects.Move);
+    }
+    private void Jobs_DragOver(object sender, System.Windows.DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent("RgrJobId") ? System.Windows.DragDropEffects.Move : System.Windows.DragDropEffects.None;
+        e.Handled = true;
+    }
+    private void Jobs_Drop(object sender, System.Windows.DragEventArgs e)
+    {
+        if (busy || !Guid.TryParse(e.Data.GetData("RgrJobId") as string, out var id)) return;
+        var item = ItemsControl.ContainerFromElement(JobsList, e.OriginalSource as DependencyObject) as ListBoxItem;
+        if (item?.DataContext is not BackupJob target) return;
+        var jobs = settings.Jobs.ToList();
+        var from = jobs.FindIndex(j => j.Id == id);
+        var to = jobs.FindIndex(j => j.Id == target.Id);
+        if (from < 0 || to < 0 || from == to) return;
+        var moved = jobs[from];
+        var after = e.GetPosition(item).Y >= item.ActualHeight / 2;
+        jobs.RemoveAt(from);
+        to = jobs.FindIndex(j => j.Id == target.Id) + (after ? 1 : 0);
+        jobs.Insert(to, moved);
+        if (jobs.Select(j => j.Id).SequenceEqual(settings.Jobs.Select(j => j.Id))) return;
+        try
+        {
+            var next = settings with { Jobs = jobs.ToArray() };
+            WriteSettings(next);
+            settings = next;
+            selecting = true;
+            JobsList.ItemsSource = settings.Jobs;
+            JobsList.SelectedItem = settings.Jobs.FirstOrDefault(j => j.Id == id);
+            selecting = false;
+            StatusText.Text = "Job order saved.";
+        }
+        catch (Exception error) { selecting = false; Error(error.Message); }
+        e.Handled = true;
+    }
     private void Add_Click(object sender, RoutedEventArgs e)
     {
         // A new job remains a draft until saved; it never reaches the engine with empty paths.
@@ -170,21 +236,7 @@ public partial class MainWindow : Window
         var job = old with { Name = NameBox.Text.Trim(), Source = SourceBox.Text.Trim(), Destination = DestinationBox.Text.Trim(),
             Filters = FiltersBox.Text.Split([',','\r','\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             Enabled = EnabledBox.IsChecked == true, Mirror = MirrorRadio.IsChecked == true, Junctions = JunctionBox.IsChecked == true,
-            ResumeExistingBackup = ResumeExistingBox.IsChecked == true, FastComparison = FastComparisonBox.IsChecked == true };
-        if (job.ResumeExistingBackup && job.Mirror)
-        {
-            Error("To resume an existing backup, select Keep extra files in the destination.");
-            return;
-        }
-        if (job.ResumeExistingBackup && (!old.ResumeExistingBackup ||
-            !string.Equals(old.Source, job.Source, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(old.Destination, job.Destination, StringComparison.OrdinalIgnoreCase)))
-        {
-            if (System.Windows.MessageBox.Show(this,
-                "Use the destination as this job’s existing backup? Matching files stay in place. Before replacing a changed backup, the app saves its previous copy.",
-                "Resume existing backup", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
-                return;
-        }
+            FastComparison = FastComparisonBox.IsChecked == true };
         if (job.Mirror && (!old.Mirror || !string.Equals(old.Source, job.Source, StringComparison.OrdinalIgnoreCase) || !string.Equals(old.Destination, job.Destination, StringComparison.OrdinalIgnoreCase)))
             if (System.Windows.MessageBox.Show(this, "Mirror mode can permanently delete files and folders in the destination that are absent from the source.\n\nOnly use a dedicated backup folder. Enable mirror mode for this job?", "Confirm mirror mode", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         var jobs = settings.Jobs.Any(j => j.Id == job.Id) ? settings.Jobs.Select(j => j.Id == job.Id ? job : j).ToArray() : settings.Jobs.Append(job).ToArray();
@@ -265,7 +317,9 @@ public partial class MainWindow : Window
         finally { busy = false; IsEnabled = true; }
     }
 
-    private void WriteSettings(BackupSettings next)
+    private void WriteSettings(BackupSettings next) => WriteSettings(next, windowPosition);
+
+    private void WriteSettings(BackupSettings next, WindowPosition? position)
     {
         var directory = Path.GetDirectoryName(settingsPath)!;
         Directory.CreateDirectory(directory);
@@ -286,7 +340,7 @@ public partial class MainWindow : Window
             using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 created = true;
-                JsonSerializer.Serialize(file, new SettingsDocument(SettingsFormat, next), json);
+                JsonSerializer.Serialize(file, new SettingsDocument(SettingsFormat, next, position), json);
                 file.Flush(flushToDisk: true);
             }
             File.Move(temp, settingsPath, hasSavedSettings);
@@ -334,14 +388,18 @@ public partial class MainWindow : Window
         catch (Exception ex) { Error(ex.Message); }
         finally { busy = false; }
     }
-    protected override void OnClosing(CancelEventArgs e) { SavePosition(); if (!quitting) { e.Cancel = true; Hide(); } base.OnClosing(e); }
-    private string PositionPath => Path.Combine(Path.GetDirectoryName(settingsPath)!, "window-position.json");
+    protected override void OnClosing(CancelEventArgs e) { if (!quitting) { SavePosition(); e.Cancel = true; Hide(); } base.OnClosing(e); }
     private void RestorePosition()
     {
         try
         {
-            if (!File.Exists(PositionPath)) return;
-            var position = JsonSerializer.Deserialize<WindowPosition>(File.ReadAllText(PositionPath));
+            var position = windowPosition;
+            if (position is null)
+            {
+                var legacyPath = Path.Combine(Path.GetDirectoryName(settingsPath)!, "window-position.json");
+                if (File.Exists(legacyPath))
+                    windowPosition = position = JsonSerializer.Deserialize<WindowPosition>(File.ReadAllText(legacyPath));
+            }
             if (position is null || !double.IsFinite(position.Left) || !double.IsFinite(position.Top) ||
                 !double.IsFinite(position.Width) || !double.IsFinite(position.Height) ||
                 position.Width < MinWidth || position.Height < MinHeight) return;
@@ -361,11 +419,12 @@ public partial class MainWindow : Window
         {
             var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
             if (bounds.IsEmpty || !double.IsFinite(bounds.Left) || !double.IsFinite(bounds.Top)) return;
-            Directory.CreateDirectory(Path.GetDirectoryName(PositionPath)!);
-            File.WriteAllText(PositionPath, JsonSerializer.Serialize(new WindowPosition(bounds.Left, bounds.Top,
-                bounds.Width, bounds.Height, WindowState == WindowState.Maximized)));
+            var position = new WindowPosition(bounds.Left, bounds.Top, bounds.Width, bounds.Height,
+                WindowState == WindowState.Maximized);
+            WriteSettings(settings, position);
+            windowPosition = position;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException) { }
     }
     private async Task ExitAsync()
     {

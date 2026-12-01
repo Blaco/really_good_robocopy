@@ -8,7 +8,6 @@ public sealed record BackupJob
     public string Destination { get; init; } = "";
     public string[] Filters { get; init; } = [];
     public bool Enabled { get; init; } = true;
-    public bool ResumeExistingBackup { get; init; }
     public bool FastComparison { get; init; }
     public bool Mirror { get; init; }
     public bool Junctions { get; init; }
@@ -38,8 +37,6 @@ public sealed record BackupSettings
             var destination = WindowsPaths.ValidateInput(job.Destination);
             if (destination.Length == 3)
                 throw new ArgumentException("Choose a dedicated folder as the backup destination.");
-            if (job.ResumeExistingBackup && job.Mirror)
-                throw new ArgumentException("Resuming an existing backup requires keeping extra files in the destination.");
             if (job.Filters.Any(filter => string.IsNullOrWhiteSpace(filter) ||
                 filter.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0 || filter is "." or ".."))
                 throw new ArgumentException("Enter exclusion folder names, one per line, without paths or wildcards.");
