@@ -45,7 +45,7 @@ Use local Windows drive paths. UNC and mapped network paths cannot be checked wi
 
 ## Build and test
 
-Use the .NET 10 SDK on Windows. The publish command bundles the Windows x64 runtime with the app. Keep the published files together.
+Use the .NET 10 SDK on Windows. Publish to an empty folder to get one self-contained Windows x64 executable. At launch, .NET extracts the bundled native libraries to a temporary cache.
 
 ```powershell
 dotnet publish .\Backup.App\Backup.App.csproj -c Release -r win-x64 --self-contained true -o .\artifacts\app

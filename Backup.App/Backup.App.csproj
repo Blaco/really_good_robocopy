@@ -5,6 +5,11 @@
     <AssemblyName>ReallyGoodRobocopy</AssemblyName><RootNamespace>ReallyGoodRobocopy.App</RootNamespace>
     <ApplicationIcon>robot.ico</ApplicationIcon>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' != ''">
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
   <ItemGroup>
     <Resource Include="robot.png" />
     <Resource Include="robot.ico" />
