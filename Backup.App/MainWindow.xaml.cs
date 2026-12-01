@@ -376,7 +376,8 @@ public partial class MainWindow : Window
     private void ShowJobOptions(BackupJob? job)
     {
         EnabledBox.IsChecked = job?.Enabled == true;
-        FastComparisonBox.IsChecked = job?.FastComparison == true;
+        FastComparisonRadio.IsChecked = job?.FastComparison == true;
+        ShaComparisonRadio.IsChecked = job?.FastComparison != true;
         MirrorRadio.IsChecked = job?.Mirror == true;
         AdditiveRadio.IsChecked = job?.Mirror != true;
         JunctionBox.IsChecked = job?.Junctions == true;
@@ -393,7 +394,7 @@ public partial class MainWindow : Window
     private BackupJob ReadJobOptions(BackupJob job) => job with
     {
         Enabled = EnabledBox.IsChecked == true, Mirror = MirrorRadio.IsChecked == true,
-        Junctions = JunctionBox.IsChecked == true, FastComparison = FastComparisonBox.IsChecked == true
+        Junctions = JunctionBox.IsChecked == true, FastComparison = FastComparisonRadio.IsChecked == true
     };
     private async void SaveSettings_Click(object sender, RoutedEventArgs e)
     {
@@ -516,21 +517,17 @@ public partial class MainWindow : Window
         else StatusText.Text = "Select a saved job first.";
     }
     private void BackupAll_Click(object sender, RoutedEventArgs e) => RequestBackup(null);
-    private void Verify_Click(object sender, RoutedEventArgs e)
-    {
-        if (JobsList.SelectedItem is BackupJob job) RequestBackup(job.Id, verify: true);
-        else StatusText.Text = "Select a saved job first.";
-    }
-    private void RequestBackup(Guid? id, bool verify = false)
+    private void RequestBackup(Guid? id)
     {
         if (busy) return;
         if (id.HasValue && settings.Jobs.Any(job => job.Id == id && !job.Enabled))
         {
-            StatusText.Text = "Enable the job and save it before starting a backup.";
+            StatusText.Text = "Enable the job before starting a backup.";
             return;
         }
         if (monitor is null || (id.HasValue && !settings.Jobs.Any(j => j.Id == id))) { StatusText.Text = "Save an enabled job before starting a backup."; return; }
-        monitor.RequestBackup(id, verify); StatusText.Text = verify ? "SHA-256 verification requested" : "Backup requested";
+        monitor.RequestBackup(id);
+        StatusText.Text = "Backup requested";
     }
     private async void Pause_Click(object sender, RoutedEventArgs e) => await TogglePause();
     private async Task TogglePause()

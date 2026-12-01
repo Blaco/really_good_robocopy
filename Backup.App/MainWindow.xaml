@@ -18,7 +18,7 @@
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <Button x:Name="PauseButton" Content="Pause monitoring" Click="Pause_Click"
                         ToolTip="Pause or resume automatic monitoring." Padding="10,8" Margin="0,0,8,0"/>
-                <Button Content="Run selected job" ToolTip="Run the highlighted enabled job." Click="Backup_Click" Padding="10,8" Margin="0,0,8,0"/>
+                <Button Content="Run selected job" ToolTip="Run the highlighted enabled job using its saved comparison mode." Click="Backup_Click" Padding="10,8" Margin="0,0,8,0"/>
                 <Button Content="Run all jobs" ToolTip="Run every enabled job, one at a time." Click="BackupAll_Click" Padding="10,8"/>
             </StackPanel>
         </DockPanel>
@@ -101,14 +101,13 @@
                                 <RadioButton x:Name="MirrorRadio" GroupName="mode" Click="JobOptions_Click"
                                              Content="Mirror source (remove destination-only files)" ToolTip="Remove destination entries absent from the source after a successful check." Margin="0,2,0,0"/>
                                 <CheckBox x:Name="JunctionBox" Content="Follow folder junctions" Click="JobOptions_Click" ToolTip="Include folder junction targets when they can be safely resolved." Margin="0,5,0,0"/>
-                                <CheckBox x:Name="FastComparisonBox" Content="Fast comparison" Click="JobOptions_Click"
-                                          ToolTip="Skip hashing files with matching size and modification time. Scheduled and manual SHA-256 verification can detect hidden changes."
-                                          Margin="0,5,0,0"/>
-                                <TextBlock Text="Matching size and time are treated as unchanged until SHA-256 verification."
-                                           TextWrapping="Wrap" Opacity="0.75" Margin="22,3,0,0"/>
-                                <Button Content="Verify selected job with SHA-256" Click="Verify_Click"
-                                        ToolTip="Read and compare file contents for the selected enabled job."
-                                        HorizontalAlignment="Left" Padding="10,5" Margin="22,6,0,0"/>
+                                <TextBlock Text="File comparison" FontWeight="SemiBold" Margin="0,12,0,0"/>
+                                <RadioButton x:Name="FastComparisonRadio" GroupName="comparison" Content="Fast (size and modified time)" Click="JobOptions_Click"
+                                             ToolTip="Skip files with matching size and modified time. Scheduled SHA-256 checks can catch hidden changes when monitoring is on."
+                                             Margin="0,5,0,0"/>
+                                <RadioButton x:Name="ShaComparisonRadio" GroupName="comparison" Content="SHA-256 (file contents)" Click="JobOptions_Click" IsChecked="True"
+                                             ToolTip="Compare file contents on each manual run. Monitoring uses file notifications and scheduled full checks."
+                                             Margin="0,3,0,0"/>
 
                                 <TextBlock Text="Excluded folder names" FontWeight="SemiBold" Margin="0,12,0,0"/>
                                 <TextBlock Text="Separate exact folder names with commas. Applies at every depth."

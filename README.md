@@ -11,7 +11,7 @@ A Windows background backup app for keeping selected folders up to date. It keep
 
 To keep a job saved without running it, clear **Enable this job** in **Job setup** and save. Inactive jobs are skipped by automatic monitoring and manual backup requests.
 
-**Fast comparison** is a per-job option. It treats files with matching size and modification time as unchanged, including on the first check of an existing backup. It can miss changes that preserve both values until the next scheduled SHA-256 verification. Use **Verify selected job with SHA-256** to request a full content check at any time. Changed and missing files are still staged and verified before publication.
+Choose **Fast (size and modified time)** or **SHA-256 (file contents)** for each job. **Run selected job** uses the saved choice. Fast mode can miss changes that preserve both size and modification time. Scheduled full verification still runs when monitoring is enabled. Changed and missing files are staged and verified before publication in either mode.
 
 In **Keep extra files in the destination** mode, the app automatically reuses a populated backup folder. When first adopting a populated folder, the app uses SHA-256 unless Fast comparison is enabled. Matching files stay in place and backup-only entries are kept. For a changed file at the same relative path, the app verifies a staged copy of the current source and then replaces the destination copy.
 
