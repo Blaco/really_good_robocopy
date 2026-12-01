@@ -27,7 +27,7 @@ The legacy PowerShell entry point launches the app in the notification area so e
 
 ## Source protection and scope
 
-The engine opens sources for reading. It resolves local Windows volume paths and refuses a destination that overlaps any configured source or another destination. A populated destination in mirror mode must already be registered to the job. The ownership marker binds the destination to the job and the physical source and destination directories. A newly created folder at an old source path cannot trigger pruning of the prior backup. Keep the marker in place and reserve the destination for the app, especially in mirror mode.
+The engine opens sources for reading. It resolves local Windows volume paths and refuses a destination that overlaps any configured source or another destination. Mirror mode can adopt a populated destination directly. RGR records and protects entries that exist only in the destination at adoption, and later runs can prune other entries normally. The ownership marker binds the destination to the job and the physical source and destination directories. A newly created folder at an old source path cannot trigger pruning of the prior backup. Keep the marker in place and reserve the destination for the app, especially in mirror mode.
 
 Destination reparse points are blocked. Source junctions are skipped by default. When enabled, they are copied as regular folders, and loops and any overlap with a configured destination are blocked. File symlinks, cloud placeholders, and encrypted EFS files require a different backup method. Hard-linked destination entries are left untouched when replacement or pruning would be required.
 

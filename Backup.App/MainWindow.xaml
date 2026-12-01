@@ -37,8 +37,8 @@
                 </Grid.RowDefinitions>
                 <TextBlock Text="Backup jobs" FontWeight="SemiBold" Margin="2,0,0,10"/>
                 <ListBox x:Name="JobsList" Grid.Row="1" SelectionChanged="Jobs_SelectionChanged" AllowDrop="True"
-                         PreviewMouseLeftButtonDown="Jobs_MouseDown" PreviewMouseMove="Jobs_MouseMove" DragOver="Jobs_DragOver" Drop="Jobs_Drop"
-                         AutomationProperties.Name="Backup jobs" ToolTip="Select a job to edit it. Drag a saved job above or below another to change the order." ToolTipService.ShowOnDisabled="True">
+                         PreviewMouseLeftButtonDown="Jobs_MouseDown" PreviewMouseMove="Jobs_MouseMove" DragOver="Jobs_DragOver" DragLeave="Jobs_DragLeave" Drop="Jobs_Drop"
+                         AutomationProperties.Name="Backup jobs" ToolTip="Select a job to edit it. Drag a job to the insertion line to change its position." ToolTipService.ShowOnDisabled="True">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <DockPanel ToolTip="{Binding Source}">
@@ -67,41 +67,41 @@
             <TabControl Grid.Column="2" x:Name="Tabs">
                 <TabItem Header="Job setup" ToolTip="Edit the selected job’s folders and options.">
                     <DockPanel x:Name="Editor">
-                        <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0"
+                        <Border x:Name="JobDetailsActions" DockPanel.Dock="Bottom" BorderThickness="0,1,0,0" Visibility="Collapsed"
                                 BorderBrush="{DynamicResource {x:Static SystemColors.ControlDarkBrushKey}}"
                                 Padding="12,10,16,4">
-                            <Button Content="Save job" ToolTip="Save changes to this job." Click="SaveJob_Click" HorizontalAlignment="Right" Padding="18,8"/>
+                            <Button x:Name="JobDetailsButton" Content="Apply job details" ToolTip="Apply the job name, folder pair, and exclusions together." Click="ApplyJobDetails_Click" HorizontalAlignment="Right" Padding="18,8"/>
                         </Border>
                         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <StackPanel Margin="12,12,16,12">
                                 <TextBlock Text="Folders" FontSize="19" FontWeight="SemiBold" Margin="0,0,0,10"/>
                                 <TextBlock Text="Job name"/>
-                                <TextBox x:Name="NameBox" ToolTip="A descriptive name for this job." AutomationProperties.Name="Job name" Margin="0,4,0,10" Padding="8"/>
+                                <TextBox x:Name="NameBox" ToolTip="A descriptive name for this job." AutomationProperties.Name="Job name" TextChanged="JobDetails_Changed" Margin="0,4,0,10" Padding="8"/>
 
                                 <TextBlock Text="Source folder"/>
                                 <DockPanel Margin="0,4,0,10">
                                     <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseSource_Click"
                                             AutomationProperties.Name="Browse source" ToolTip="Choose the original folder to back up." Padding="12,5" Margin="8,0,0,0"/>
-                                    <TextBox x:Name="SourceBox" Padding="8" AutomationProperties.Name="Source folder"
+                                    <TextBox x:Name="SourceBox" Padding="8" AutomationProperties.Name="Source folder" TextChanged="JobDetails_Changed"
                                              ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                                 </DockPanel>
                                 <TextBlock Text="Destination folder"/>
                                 <DockPanel Margin="0,4,0,4">
                                     <Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseDestination_Click"
                                             AutomationProperties.Name="Browse destination" ToolTip="Choose the backup folder." Padding="12,5" Margin="8,0,0,0"/>
-                                    <TextBox x:Name="DestinationBox" Padding="8" AutomationProperties.Name="Destination folder"
+                                    <TextBox x:Name="DestinationBox" Padding="8" AutomationProperties.Name="Destination folder" TextChanged="JobDetails_Changed"
                                              ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                                 </DockPanel>
 
                                 <TextBlock Text="Backup behavior" FontWeight="SemiBold"/>
-                                <CheckBox x:Name="EnabledBox" Content="Enable this job" Margin="0,4,0,3"
+                                <CheckBox x:Name="EnabledBox" Content="Enable this job" Margin="0,4,0,3" Click="JobOptions_Click"
                                           ToolTip="Inactive jobs stay saved and are skipped by automatic and manual backups."/>
-                                <RadioButton x:Name="AdditiveRadio" GroupName="mode" Content="Keep extra files in the destination"
+                                <RadioButton x:Name="AdditiveRadio" GroupName="mode" Content="Keep extra files in the destination" Click="JobOptions_Click"
                                              ToolTip="Reuse the destination, update changed files, and keep files that exist only in the destination." Margin="0,4,0,0" IsChecked="True"/>
-                                <RadioButton x:Name="MirrorRadio" GroupName="mode"
+                                <RadioButton x:Name="MirrorRadio" GroupName="mode" Click="JobOptions_Click"
                                              Content="Mirror source (remove destination-only files)" ToolTip="Remove destination entries absent from the source after a successful check." Margin="0,2,0,0"/>
-                                <CheckBox x:Name="JunctionBox" Content="Follow folder junctions" ToolTip="Include folder junction targets when they can be safely resolved." Margin="0,5,0,0"/>
-                                <CheckBox x:Name="FastComparisonBox" Content="Fast comparison"
+                                <CheckBox x:Name="JunctionBox" Content="Follow folder junctions" Click="JobOptions_Click" ToolTip="Include folder junction targets when they can be safely resolved." Margin="0,5,0,0"/>
+                                <CheckBox x:Name="FastComparisonBox" Content="Fast comparison" Click="JobOptions_Click"
                                           ToolTip="Skip hashing files with matching size and modification time. Scheduled and manual SHA-256 verification can detect hidden changes."
                                           Margin="0,5,0,0"/>
                                 <TextBlock Text="Matching size and time are treated as unchanged until SHA-256 verification."
@@ -113,7 +113,7 @@
                                 <TextBlock Text="Excluded folder names" FontWeight="SemiBold" Margin="0,12,0,0"/>
                                 <TextBlock Text="Separate exact folder names with commas. Applies at every depth."
                                            TextWrapping="Wrap" Opacity="0.75" Margin="0,3,0,5"/>
-                                <TextBox x:Name="FiltersBox" AutomationProperties.Name="Excluded folder names"
+                                <TextBox x:Name="FiltersBox" AutomationProperties.Name="Excluded folder names" TextChanged="JobDetails_Changed"
                                          ToolTip="Enter exact folder names separated by commas. Matching ignores case." TextWrapping="Wrap" MinHeight="36" Padding="8"/>
                             </StackPanel>
                         </ScrollViewer>

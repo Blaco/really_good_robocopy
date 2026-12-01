@@ -278,19 +278,29 @@ Check("Hard links to source files are left untouched during copy and mirror", ()
     Assert(File.Exists(Path.Combine(job.Destination, "backup-only.txt")), "Mirror altered link count");
 });
 
-Check("Mirror refuses an unregistered populated destination even with paths reversed", () =>
+Check("Mirror adopts a populated backup and preserves legacy extras across restarts", () =>
 {
     var job = Job("unowned") with { Mirror = true };
-    Put(job.Source, "common.txt", "older backup");
-    Put(job.Destination, "common.txt", "newer original");
-    Put(job.Destination, "unique.txt", "only original");
-    var before = HashTree(job.Destination);
-    Bad(engine.Run(Settings(job), job.Id));
-    Assert(before.OrderBy(item => item.Key).SequenceEqual(HashTree(job.Destination).OrderBy(item => item.Key)),
-        "Unowned directory was altered");
+    Put(job.Source, "common.txt", "current source");
+    Put(job.Source, "nested/later.txt", "tracked source");
+    Put(job.Source, "match.txt", "same");
+    Put(job.Destination, "common.txt", "old copy");
+    Put(job.Destination, "nested/legacy.txt", "keep existing extra");
+    Put(job.Destination, "legacy-tree/only.txt", "keep existing subtree");
+    Put(job.Destination, "match.txt", "same");
+    var originals = HashTree(job.Source);
+    var first = Ok(engine.Run(Settings(job), job.Id, verify: false));
+    Assert(first.Verified && first.Copied == 2 && first.Removed == 0, first.Message);
+    Assert(originals.OrderBy(pair => pair.Key).SequenceEqual(HashTree(job.Source).OrderBy(pair => pair.Key)), "Adoption changed the original files");
     var reversed = job with { Source = job.Destination, Destination = job.Source };
     Bad(engine.Run(Settings(reversed), reversed.Id));
-    Assert(File.ReadAllText(Path.Combine(job.Source, "common.txt")) == "older backup", "Unowned tree was overwritten");
+    var another = job with { Id = Guid.NewGuid() };
+    Bad(engine.Run(Settings(another), another.Id));
+    File.Delete(Path.Combine(job.Source, "nested", "later.txt"));
+    var next = Ok(new BackupEngine().Run(Settings(job), job.Id));
+    Assert(next.Removed == 1 && !File.Exists(Path.Combine(job.Destination, "nested", "later.txt")), next.Message);
+    Assert(File.Exists(Path.Combine(job.Destination, "nested", "legacy.txt")) &&
+           File.Exists(Path.Combine(job.Destination, "legacy-tree", "only.txt")), "Mirror removed entries protected at adoption");
 });
 
 Check("Ownership prevents a recreated source or copied destination from being mistaken for the original", () =>

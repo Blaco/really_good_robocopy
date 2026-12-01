@@ -11,9 +11,10 @@ public sealed class BackupEngine
     private const string OwnerFile = ".really-good-robocopy.json";
     private const string VersionsFolder = ".really-good-robocopy-versions";
     private const int MetadataCacheLimit = 8192;
+    private const int MaxOwnershipBytes = 16 * 1024 * 1024;
     private sealed record SourceEntry(string Path, bool Directory, WindowsPaths.Identity Id, bool Excluded = false);
     private sealed record Ownership(Guid Job, string Source, WindowsPaths.Identity SourceId, string Destination,
-        WindowsPaths.Identity DestinationId);
+        WindowsPaths.Identity DestinationId, string[]? ProtectedExtras = null, Guid? ProtectedMirrorJob = null);
     private sealed record Extra(string Path, string Relative, bool Directory, WindowsPaths.Identity Id);
     private sealed record FileStamp(WindowsPaths.Identity Source, DateTime SourceTime,
         WindowsPaths.Identity Target, DateTime TargetTime, long Size);
@@ -107,8 +108,17 @@ public sealed class BackupEngine
                 throw new IOException("The destination changed during validation.");
             using var sourceRoot = WindowsPaths.OpenDirectory(source);
             using var destinationRoot = WindowsPaths.OpenDirectory(destination);
+            string[] ProtectExistingExtras()
+            {
+                if (errors.Count != 0)
+                    throw new IOException("A complete source scan is required to adopt an existing mirror.");
+                var existingExtras = new List<Extra>();
+                ScanExtras(destination, "", filters, manifest, existingExtras, cancellation, inspectOnly: true);
+                return existingExtras.Select(extra => extra.Relative).ToArray();
+            }
             using var ownership = BindDestination(destination, new(job.Id, source, WindowsPaths.FileIdentity(sourceRoot),
-                destination, WindowsPaths.FileIdentity(destinationRoot)), job.Mirror, targeted, out var adoptedExisting);
+                destination, WindowsPaths.FileIdentity(destinationRoot)), targeted,
+                job.Mirror ? ProtectExistingExtras : null, out var adoptedExisting, out var protectedExtras);
             verify |= adoptedExisting && !job.FastComparison;
             var comparison = verify ? "Full SHA-256 verification" : job.FastComparison ? "Fast comparison" : "Routine check";
             Action<string>? fileStatus = status is null ? null : message => status($"{comparison} · {copied} transferred · {message}");
@@ -146,10 +156,10 @@ public sealed class BackupEngine
             sourceDirectory.Dispose();
             destinationDirectory.Dispose();
 
-            if (job.Mirror && errors.Count == 0)
+            if (job.Mirror && errors.Count == 0 && !adoptedExisting)
             {
                 var extras = new List<Extra>();
-                ScanExtras(destination, "", filters, manifest, extras, cancellation);
+                ScanExtras(destination, "", filters, manifest, extras, cancellation, protectedExtras);
                 foreach (var extra in extras)
                 {
                     cancellation.ThrowIfCancellationRequested();
@@ -171,7 +181,10 @@ public sealed class BackupEngine
             }
             if (errors.Count > 0)
                 return Result(jobId, "Needs attention", ErrorSummary(errors), copied, removed, false) with { Changes = changes };
-            return Result(jobId, "Up to date", $"{copied} transferred, {removed} removed.", copied, removed, verify) with { Changes = changes };
+            var summary = $"{copied} transferred, {removed} removed.";
+            if (job.Mirror && protectedExtras.Count > 0)
+                summary += " Destination-only entries present at adoption are protected.";
+            return Result(jobId, "Up to date", summary, copied, removed, verify) with { Changes = changes };
         }
         catch (Exception error) when (IsFileError(error) || error is ArgumentException or InvalidOperationException)
         {
@@ -209,21 +222,34 @@ public sealed class BackupEngine
         return true;
     }
 
-    private static FileStream BindDestination(string destination, Ownership expected, bool mirror, bool targeted, out bool adoptedExisting)
+    private static FileStream BindDestination(string destination, Ownership expected, bool targeted,
+        Func<string[]>? protectExistingExtras, out bool adoptedExisting, out HashSet<string> protectedExtras)
     {
         var marker = Path.Combine(destination, OwnerFile);
         adoptedExisting = false;
+        protectedExtras = new(Names);
         if (WindowsPaths.AttributesIfPresent(marker) is null)
         {
             if (targeted)
                 throw new IOException("The backup registration changed. A full check is required.");
             adoptedExisting = Directory.EnumerateFileSystemEntries(destination).Any();
-            if (mirror && adoptedExisting)
-                throw new IOException("Mirror mode requires an empty destination or one already registered to this job.");
+            if (adoptedExisting && protectExistingExtras is not null)
+            {
+                var extras = protectExistingExtras();
+                protectedExtras.UnionWith(extras);
+                if (extras.Length > 0)
+                {
+                    // Older versions must refuse this marker rather than ignore its protections.
+                    expected = expected with { Job = Guid.Empty, ProtectedMirrorJob = expected.Job, ProtectedExtras = extras };
+                }
+            }
+            var data = JsonSerializer.SerializeToUtf8Bytes(expected);
+            if (data.Length > MaxOwnershipBytes)
+                throw new IOException("The list of existing mirror entries is too large to register safely.");
             var output = WindowsPaths.NewStream(marker);
             try
             {
-                JsonSerializer.Serialize(output, expected);
+                output.Write(data);
                 output.Flush(flushToDisk: true);
                 return output;
             }
@@ -237,8 +263,12 @@ public sealed class BackupEngine
         var input = WindowsPaths.ReadFile(marker, exclusive: true);
         try
         {
-            if (input.Length > 64 * 1024 || JsonSerializer.Deserialize<Ownership>(input) != expected)
+            var stored = input.Length <= MaxOwnershipBytes ? JsonSerializer.Deserialize<Ownership>(input) : null;
+            if (stored is null ||
+                (stored.ProtectedMirrorJob is not null && (stored.Job != Guid.Empty || stored.ProtectedExtras is not { Length: > 0 })) ||
+                (stored with { Job = stored.ProtectedMirrorJob ?? stored.Job, ProtectedExtras = null, ProtectedMirrorJob = null }) != expected)
                 throw new IOException("This destination belongs to a different job or folder identity. Choose a new empty destination.");
+            if (stored.ProtectedExtras is not null) protectedExtras.UnionWith(stored.ProtectedExtras);
             return input;
         }
         catch (JsonException error)
@@ -466,7 +496,8 @@ public sealed class BackupEngine
     }
 
     private static bool ScanExtras(string folder, string relative, HashSet<string> filters,
-        Dictionary<string, SourceEntry> manifest, List<Extra> extras, CancellationToken cancellation)
+        Dictionary<string, SourceEntry> manifest, List<Extra> extras, CancellationToken cancellation,
+        IReadOnlySet<string>? protectedExtras = null, bool inspectOnly = false)
     {
         using var pin = WindowsPaths.OpenDirectory(folder);
         var allExtra = true;
@@ -477,6 +508,11 @@ public sealed class BackupEngine
             var child = Path.Combine(relative, name);
             if (relative.Length == 0 && (Names.Equals(name, OwnerFile) || Names.Equals(name, VersionsFolder)))
                 continue;
+            if (protectedExtras?.Contains(child) == true)
+            {
+                allExtra = false;
+                continue;
+            }
             var info = WindowsPaths.Entry(path);
             var directory = info.Attributes.HasFlag(FileAttributes.Directory);
             manifest.TryGetValue(child, out var source);
@@ -489,10 +525,10 @@ public sealed class BackupEngine
             }
             if (source is not null && source.Directory != directory)
                 throw new IOException($"The source and backup have different entry types: {child}");
-            var canRemove = !directory || ScanExtras(path, child, filters, manifest, extras, cancellation);
+            var canRemove = !directory || ScanExtras(path, child, filters, manifest, extras, cancellation, protectedExtras, inspectOnly);
             if (source is null && canRemove)
             {
-                if (!directory)
+                if (!directory && !inspectOnly)
                     WindowsPaths.RequireSingleLink(path);
                 extras.Add(new(path, child, directory, info.Id));
             }

@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using Microsoft.Win32;
 using ReallyGoodRobocopy.Core;
 using Forms = System.Windows.Forms;
@@ -22,6 +23,8 @@ public partial class MainWindow : Window
     private sealed record ActivityRun(string Summary, BackupReport Report);
     private System.Windows.Point dragStart;
     private Guid? dragJob;
+    private BackupJob? draftJob;
+    private JobDropLine? dropLine;
     private bool paused, quitting, busy, selecting, startupEnabled;
     private bool loadingSettings = true;
     private const string RunName = "Really Good Robocopy";
@@ -147,24 +150,48 @@ public partial class MainWindow : Window
     }
     private void RefreshJobs(Guid? selected)
     {
+        if (draftJob is not null && !settings.Jobs.Any(job => job.Id == draftJob.Id))
+        {
+            var index = JobsList.Items.Cast<BackupJob>().TakeWhile(job => job.Id != draftJob.Id).Count();
+            if ((JobsList.SelectedItem as BackupJob)?.Id == draftJob.Id) draftJob = ReadJobEditor(draftJob);
+            var jobs = settings.Jobs.ToList();
+            jobs.Insert(Math.Min(index, jobs.Count), draftJob);
+            ShowJobs(jobs.ToArray(), selected);
+            return;
+        }
+        draftJob = null;
+        ShowJobs(settings.Jobs, selected);
+    }
+    private void ShowJobs(BackupJob[] jobs, Guid? selected)
+    {
         selecting = true;
-        JobsList.ItemsSource = null; JobsList.ItemsSource = settings.Jobs;
-        JobsList.SelectedItem = settings.Jobs.FirstOrDefault(j => j.Id == selected) ?? settings.Jobs.FirstOrDefault();
-        selecting = false; LoadJob();
+        try
+        {
+            JobsList.ItemsSource = jobs;
+            JobsList.SelectedItem = jobs.FirstOrDefault(j => j.Id == selected) ?? jobs.FirstOrDefault();
+        }
+        finally { selecting = false; }
+        LoadJob();
     }
     private void LoadJob()
     {
         var job = JobsList.SelectedItem as BackupJob;
+        if (job is not null && job.Id == draftJob?.Id) job = draftJob;
         Editor.IsEnabled = job is not null;
         NameBox.Text = job?.Name ?? ""; SourceBox.Text = job?.Source ?? ""; DestinationBox.Text = job?.Destination ?? "";
         FiltersBox.Text = job is null ? "" : string.Join(", ", job.Filters);
-        EnabledBox.IsChecked = job?.Enabled == true;
-        FastComparisonBox.IsChecked = job?.FastComparison == true;
-        MirrorRadio.IsChecked = job?.Mirror == true; AdditiveRadio.IsChecked = job?.Mirror != true; JunctionBox.IsChecked = job?.Junctions == true;
+        ShowJobOptions(job);
+        UpdateJobDetailsAction();
         if (job is { Enabled: false }) StatusText.Text = $"{job.Label}: Inactive";
         else if (job is not null && lastReports.TryGetValue(job.Id, out var report)) StatusText.Text = $"{job.Label}: {report.State} — {report.Message.Replace(Environment.NewLine, " ")}";
     }
-    private void Jobs_SelectionChanged(object sender, SelectionChangedEventArgs e) { if (!selecting) LoadJob(); }
+    private void Jobs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (selecting) return;
+        if (draftJob is not null && e.RemovedItems.OfType<BackupJob>().Any(job => job.Id == draftJob.Id))
+            draftJob = ReadJobEditor(draftJob);
+        LoadJob();
+    }
     private void Jobs_MouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         dragStart = e.GetPosition(JobsList);
@@ -173,72 +200,195 @@ public partial class MainWindow : Window
     }
     private void Jobs_MouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        if (busy || e.LeftButton != System.Windows.Input.MouseButtonState.Pressed || dragJob is not Guid id ||
-            !settings.Jobs.Any(j => j.Id == id) || JobsList.Items.Count != settings.Jobs.Length) return;
+        if (busy || e.LeftButton != System.Windows.Input.MouseButtonState.Pressed || dragJob is not Guid id) return;
         var point = e.GetPosition(JobsList);
         if (Math.Abs(point.X - dragStart.X) < SystemParameters.MinimumHorizontalDragDistance &&
             Math.Abs(point.Y - dragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
         dragJob = null;
-        System.Windows.DragDrop.DoDragDrop(JobsList, new System.Windows.DataObject("RgrJobId", id.ToString()), System.Windows.DragDropEffects.Move);
+        try { System.Windows.DragDrop.DoDragDrop(JobsList, new System.Windows.DataObject("RgrJobId", id.ToString()), System.Windows.DragDropEffects.Move); }
+        finally { ClearDropLine(); }
     }
     private void Jobs_DragOver(object sender, System.Windows.DragEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent("RgrJobId") ? System.Windows.DragDropEffects.Move : System.Windows.DragDropEffects.None;
+        var target = GetDropTarget(e);
+        e.Effects = target is null ? System.Windows.DragDropEffects.None : System.Windows.DragDropEffects.Move;
+        if (target is { } hit)
+        {
+            if (dropLine?.AdornedElement != hit.Row || dropLine.After != hit.After)
+            {
+                ClearDropLine();
+                if (AdornerLayer.GetAdornerLayer(hit.Row) is { } layer)
+                {
+                    dropLine = new JobDropLine(hit.Row, hit.After) { IsHitTestVisible = false };
+                    layer.Add(dropLine);
+                }
+            }
+        }
+        else ClearDropLine();
         e.Handled = true;
+    }
+    private void Jobs_DragLeave(object sender, System.Windows.DragEventArgs e)
+    {
+        var p = e.GetPosition(JobsList);
+        if (!new Rect(JobsList.RenderSize).Contains(p)) ClearDropLine();
+    }
+    private void ClearDropLine()
+    {
+        if (dropLine is null) return;
+        AdornerLayer.GetAdornerLayer(dropLine.AdornedElement)?.Remove(dropLine);
+        dropLine = null;
+    }
+    private sealed class JobDropLine(ListBoxItem row, bool after) : Adorner(row)
+    {
+        public bool After { get; } = after;
+        protected override void OnRender(System.Windows.Media.DrawingContext drawing)
+        {
+            var size = AdornedElement.RenderSize;
+            var y = After ? size.Height - 2 : 2;
+            var pen = new System.Windows.Media.Pen(System.Windows.SystemColors.HighlightBrush, 3);
+            drawing.DrawLine(pen, new(4, y), new(size.Width - 4, y));
+        }
+    }
+    private (Guid Id, Guid Target, ListBoxItem Row, bool After)? GetDropTarget(System.Windows.DragEventArgs e)
+    {
+        if (busy || !Guid.TryParse(e.Data.GetData("RgrJobId") as string, out var id)) return null;
+        var row = ItemsControl.ContainerFromElement(JobsList, e.OriginalSource as DependencyObject) as ListBoxItem;
+        if (row?.DataContext is not BackupJob job || job.Id == id) return null;
+        return (id, job.Id, row, e.GetPosition(row).Y >= row.ActualHeight / 2);
     }
     private void Jobs_Drop(object sender, System.Windows.DragEventArgs e)
     {
-        if (busy || !Guid.TryParse(e.Data.GetData("RgrJobId") as string, out var id)) return;
-        var item = ItemsControl.ContainerFromElement(JobsList, e.OriginalSource as DependencyObject) as ListBoxItem;
-        if (item?.DataContext is not BackupJob target) return;
-        var jobs = settings.Jobs.ToList();
+        ClearDropLine();
+        if (GetDropTarget(e) is not { } hit) return;
+        var (id, target, _, after) = hit;
+        var jobs = JobsList.Items.Cast<BackupJob>().ToList();
         var from = jobs.FindIndex(j => j.Id == id);
-        var to = jobs.FindIndex(j => j.Id == target.Id);
-        if (from < 0 || to < 0 || from == to) return;
+        if (from < 0) return;
         var moved = jobs[from];
-        var after = e.GetPosition(item).Y >= item.ActualHeight / 2;
         jobs.RemoveAt(from);
-        to = jobs.FindIndex(j => j.Id == target.Id) + (after ? 1 : 0);
+        var to = jobs.FindIndex(j => j.Id == target) + (after ? 1 : 0);
+        if (to == from) return;
         jobs.Insert(to, moved);
-        if (jobs.Select(j => j.Id).SequenceEqual(settings.Jobs.Select(j => j.Id))) return;
+        if (draftJob is not null && (JobsList.SelectedItem as BackupJob)?.Id == draftJob.Id)
+            draftJob = ReadJobEditor(draftJob);
         try
         {
-            var next = settings with { Jobs = jobs.ToArray() };
-            WriteSettings(next);
-            settings = next;
-            RefreshJobs(id);
-            StatusText.Text = "Job order saved.";
+            var saved = jobs.Where(j => j.Id != draftJob?.Id).ToArray();
+            var savedOrderChanged = !saved.SequenceEqual(settings.Jobs);
+            if (savedOrderChanged)
+            {
+                var next = settings with { Jobs = saved };
+                WriteSettings(next);
+                settings = next;
+            }
+            ShowJobs(jobs.ToArray(), id);
+            StatusText.Text = savedOrderChanged ? "Job order saved." : "Position updated. Save the new job to keep its position.";
         }
         catch (Exception error) { selecting = false; Error(error.Message); }
         e.Handled = true;
     }
     private void Add_Click(object sender, RoutedEventArgs e)
     {
+        if (busy) return;
         // A new job remains a draft until saved; it never reaches the engine with empty paths.
-        var draft = new BackupJob { Name = "New backup" };
-        selecting = true;
-        JobsList.ItemsSource = settings.Jobs.Append(draft).ToArray(); JobsList.SelectedItem = draft;
-        selecting = false; LoadJob(); NameBox.SelectAll(); NameBox.Focus();
+        if (draftJob is null)
+        {
+            draftJob = new BackupJob { Name = "New backup" };
+            var jobs = settings.Jobs.ToList();
+            jobs.Insert(JobsList.SelectedIndex < 0 ? jobs.Count : JobsList.SelectedIndex + 1, draftJob);
+            ShowJobs(jobs.ToArray(), draftJob.Id);
+        }
+        else if ((JobsList.SelectedItem as BackupJob)?.Id != draftJob.Id)
+            JobsList.SelectedItem = JobsList.Items.Cast<BackupJob>().First(j => j.Id == draftJob.Id);
+        JobsList.ScrollIntoView(JobsList.SelectedItem);
+        NameBox.SelectAll(); NameBox.Focus();
     }
     private async void Remove_Click(object sender, RoutedEventArgs e)
     {
         if (JobsList.SelectedItem is not BackupJob job || busy) return;
-        if (!settings.Jobs.Any(j => j.Id == job.Id)) { RefreshJobs(null); return; }
+        if (job.Id == draftJob?.Id) { draftJob = null; RefreshJobs(null); return; }
         if (System.Windows.MessageBox.Show(this, $"Remove the job ‘{job.Label}’? Its source and backup files will be left in place.", "Remove job", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         await ApplyAsync(settings with { Jobs = settings.Jobs.Where(j => j.Id != job.Id).ToArray() }, null);
     }
-    private async void SaveJob_Click(object sender, RoutedEventArgs e)
+    private void JobDetails_Changed(object sender, TextChangedEventArgs e) => UpdateJobDetailsAction();
+
+    private void UpdateJobDetailsAction()
+    {
+        if (JobDetailsButton is null || FiltersBox is null) return;
+        var job = JobsList.SelectedItem as BackupJob;
+        var isDraft = job is not null && job.Id == draftJob?.Id;
+        var edited = job is not null && (NameBox.Text.Trim() != job.Name || SourceBox.Text.Trim() != job.Source ||
+            DestinationBox.Text.Trim() != job.Destination || !ReadFilters().SequenceEqual(job.Filters));
+        JobDetailsActions.Visibility = isDraft || edited ? Visibility.Visible : Visibility.Collapsed;
+        JobDetailsButton.Content = isDraft ? "Create job" : "Apply job details";
+        JobDetailsButton.IsEnabled = !string.IsNullOrWhiteSpace(SourceBox.Text) && !string.IsNullOrWhiteSpace(DestinationBox.Text);
+    }
+
+    private async void JobOptions_Click(object sender, RoutedEventArgs e)
+    {
+        if (busy || JobsList.SelectedItem is not BackupJob old) return;
+        if (old.Id == draftJob?.Id)
+        {
+            draftJob = ReadJobEditor(old);
+            return;
+        }
+        var job = ReadJobOptions(old);
+        if (job == old) return;
+        if (job.Mirror && !old.Mirror && !ConfirmMirror())
+        {
+            ShowJobOptions(old);
+            return;
+        }
+
+        // Options apply to the saved folder pair. Keep any pending edits in the editor.
+        var details = (NameBox.Text, SourceBox.Text, DestinationBox.Text, FiltersBox.Text);
+        var jobs = settings.Jobs.Select(item => item.Id == job.Id ? job : item).ToArray();
+        if (!await ApplyAsync(settings with { Jobs = jobs }, job.Id))
+        {
+            ShowJobOptions(old);
+            return;
+        }
+        (NameBox.Text, SourceBox.Text, DestinationBox.Text, FiltersBox.Text) = details;
+        StatusText.Text = "Job options saved.";
+    }
+
+    private async void ApplyJobDetails_Click(object sender, RoutedEventArgs e)
     {
         if (JobsList.SelectedItem is not BackupJob old || busy) return;
-        var job = old with { Name = NameBox.Text.Trim(), Source = SourceBox.Text.Trim(), Destination = DestinationBox.Text.Trim(),
-            Filters = FiltersBox.Text.Split([',','\r','\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
-            Enabled = EnabledBox.IsChecked == true, Mirror = MirrorRadio.IsChecked == true, Junctions = JunctionBox.IsChecked == true,
-            FastComparison = FastComparisonBox.IsChecked == true };
-        if (job.Mirror && (!old.Mirror || !string.Equals(old.Source, job.Source, StringComparison.OrdinalIgnoreCase) || !string.Equals(old.Destination, job.Destination, StringComparison.OrdinalIgnoreCase)))
-            if (System.Windows.MessageBox.Show(this, "Mirror mode can permanently delete files and folders in the destination that are absent from the source.\n\nOnly use a dedicated backup folder. Enable mirror mode for this job?", "Confirm mirror mode", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-        var jobs = settings.Jobs.Any(j => j.Id == job.Id) ? settings.Jobs.Select(j => j.Id == job.Id ? job : j).ToArray() : settings.Jobs.Append(job).ToArray();
+        var job = ReadJobEditor(old);
+        if (job.Mirror && (old.Id == draftJob?.Id || !string.Equals(old.Source, job.Source, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(old.Destination, job.Destination, StringComparison.OrdinalIgnoreCase)) && !ConfirmMirror()) return;
+        var jobs = JobsList.Items.Cast<BackupJob>().Where(j => j.Id == job.Id || j.Id != draftJob?.Id)
+            .Select(j => j.Id == job.Id ? job : j).ToArray();
         await ApplyAsync(settings with { Jobs = jobs }, job.Id);
     }
+
+    private bool ConfirmMirror() => System.Windows.MessageBox.Show(this,
+        "Mirror mode can permanently delete files and folders in the destination that are absent from the source. When adopting an existing backup, RGR protects destination-only entries already present.\n\nOnly use a dedicated backup folder. Apply mirror mode to this folder pair?",
+        "Confirm mirror mode", MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
+
+    private void ShowJobOptions(BackupJob? job)
+    {
+        EnabledBox.IsChecked = job?.Enabled == true;
+        FastComparisonBox.IsChecked = job?.FastComparison == true;
+        MirrorRadio.IsChecked = job?.Mirror == true;
+        AdditiveRadio.IsChecked = job?.Mirror != true;
+        JunctionBox.IsChecked = job?.Junctions == true;
+    }
+
+    private string[] ReadFilters() => FiltersBox.Text.Split([',','\r','\n'],
+        StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private BackupJob ReadJobEditor(BackupJob job) => ReadJobOptions(job) with
+    {
+        Name = NameBox.Text.Trim(), Source = SourceBox.Text.Trim(), Destination = DestinationBox.Text.Trim(), Filters = ReadFilters()
+    };
+
+    private BackupJob ReadJobOptions(BackupJob job) => job with
+    {
+        Enabled = EnabledBox.IsChecked == true, Mirror = MirrorRadio.IsChecked == true,
+        Junctions = JunctionBox.IsChecked == true, FastComparison = FastComparisonBox.IsChecked == true
+    };
     private async void SaveSettings_Click(object sender, RoutedEventArgs e)
     {
         if (busy) return;
