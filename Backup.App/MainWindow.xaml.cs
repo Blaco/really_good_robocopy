@@ -206,10 +206,7 @@ public partial class MainWindow : Window
             var next = settings with { Jobs = jobs.ToArray() };
             WriteSettings(next);
             settings = next;
-            selecting = true;
-            JobsList.ItemsSource = settings.Jobs;
-            JobsList.SelectedItem = settings.Jobs.FirstOrDefault(j => j.Id == id);
-            selecting = false;
+            RefreshJobs(id);
             StatusText.Text = "Job order saved.";
         }
         catch (Exception error) { selecting = false; Error(error.Message); }
