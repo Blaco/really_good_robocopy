@@ -6,7 +6,7 @@ A Windows background backup app for keeping selected folders up to date. It keep
 
 1. Open `ReallyGoodRobocopy.exe` or double-click `Auto_Backup.bat` from a checkout with a published build.
 2. In **Job setup**, add a source and a dedicated destination folder. For a fresh backup, use an empty folder. The app can create the destination if its drive is online. Enter exact excluded folder names separated by commas. They match case-insensitively at any depth.
-3. Save the job. When monitoring is on, it starts with an initial check. **Run selected job** checks the selected enabled job, and **Run all jobs** checks every enabled job. **Activity** shows results and errors. **Show detailed activity** can be toggled during a run.
+3. Save the job. When monitoring is on, it starts with an initial check. **Run selected job** checks the selected enabled job, and **Run all jobs** checks every enabled job. Select a completed run in **Activity** to see the files it copied, updated, or removed, and any issues it encountered. **Show live file changes** displays the latest completed change during a run.
 4. To start monitoring at sign-in, enable **Start at Windows sign-in** in **Settings** and save. Closing the window keeps the app in the notification area. The tray menu can reopen it, pause it, request a backup, or exit.
 
 To keep a job saved without running it, clear **Enable this job** in **Job setup** and save. Inactive jobs are skipped by automatic monitoring and manual backup requests.
@@ -22,6 +22,7 @@ The legacy PowerShell entry point launches the app in the notification area so e
 - The app watches both folders. It groups filesystem notifications into a short window, keeps source changes that arrive during a pass, and performs periodic checks to recover from missed notifications, changes below junctions, and temporary errors.
 - Routine checks compare file sizes and timestamps. Files reported as changed, files with ambiguous metadata, and scheduled integrity passes use SHA-256. A matching file is left in place. A missing file or one with different content is copied to a temporary file, checked against the source, then published into the backup folder in one rename.
 - The defaults are a 3-second change delay, a 60-second wait between periodic checks, and a full content verification every six hours. One engine processes one job at a time. The full verification interval can be reduced for smaller or higher-priority archives.
+- A manual run that encounters an error can retry once. If the retry also fails, Activity shows **Needs attention** and the issues to resolve.
 - The default keeps backup copies of files removed from the source. Mirror mode removes destination-only entries after a successful copy and scan. Excluded folders stay untouched, and a source or destination error prevents the pass from starting mirror cleanup.
 
 ## Source protection and scope

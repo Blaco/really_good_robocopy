@@ -47,5 +47,12 @@ public sealed record BackupSettings
     }
 }
 
+public enum BackupChangeKind { Copied, Updated, Removed }
+
+public sealed record BackupChange(BackupChangeKind Kind, string Path);
+
 public sealed record BackupReport(Guid JobId, DateTimeOffset Time, string State, string Message,
-    int Copied = 0, int Removed = 0, bool Verified = false);
+    int Copied = 0, int Removed = 0, bool Verified = false)
+{
+    public IReadOnlyList<BackupChange> Changes { get; init; } = [];
+}

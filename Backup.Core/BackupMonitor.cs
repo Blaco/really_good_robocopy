@@ -11,6 +11,7 @@ public sealed class BackupMonitor : IAsyncDisposable
         public bool Reopen { get; set; }
         public bool Force { get; set; }
         public bool ForceVerify { get; set; }
+        public bool RetriedFailure { get; set; }
         public long Due { get; set; } = long.MaxValue;
         public long FirstChange { get; set; } = long.MaxValue;
         public long NextCheck { get; set; }
@@ -48,6 +49,7 @@ public sealed class BackupMonitor : IAsyncDisposable
                 state.Force = true;
                 state.ForceVerify |= verify;
                 state.Due = 0;
+                state.RetriedFailure = false;
             }
         }
     }
@@ -86,15 +88,15 @@ public sealed class BackupMonitor : IAsyncDisposable
                     }
                     try
                     {
-                        Publish(new(state.Job.Id, DateTimeOffset.Now, "Checking", verify ? "Verifying content with SHA-256." : "Checking for changes."));
+                        var checking = verify ? "Full SHA-256 verification" :
+                            state.Job.FastComparison ? "Fast comparison · Checking file metadata" : "Checking for changes";
+                        Publish(new(state.Job.Id, DateTimeOffset.Now, "Checking", checking));
                         var lastStatus = 0L;
-                        string? visibleCopy = null;
                         var report = engine.Run(settings, state.Job.Id, verify, changed, stop.Token,
                             message =>
                             {
-                                if (message.StartsWith("Copying ", StringComparison.Ordinal))
-                                    visibleCopy = verbose ? message["Copying ".Length..] : null;
-                                if (verbose || (visibleCopy is not null && message == $"Copied {visibleCopy}"))
+                                if (verbose && (message.StartsWith("Copied ", StringComparison.Ordinal) ||
+                                    message.StartsWith("Removed backup-only entry ", StringComparison.Ordinal)))
                                     Publish(new(state.Job.Id, DateTimeOffset.Now, "Detail", message));
                             },
                             message =>
@@ -104,16 +106,14 @@ public sealed class BackupMonitor : IAsyncDisposable
                                 lastStatus = nowStatus;
                                 Publish(new(state.Job.Id, DateTimeOffset.Now, "Progress", message));
                             }, targeted: !periodic && !verify);
-                        if (verify)
-                            state.NextVerify = Environment.TickCount64 +
-                                (report.Verified ? settings.VerifyMinutes * 60_000L : Math.Min(settings.VerifyMinutes * 60_000L,
-                                    Math.Max(15_000L, settings.ScanSeconds * 1000L)));
-                        else if (state.NextVerify == 0 && report.State == "Up to date")
+                        if (verify || (state.NextVerify == 0 && report.State == "Up to date"))
                             state.NextVerify = Environment.TickCount64 + settings.VerifyMinutes * 60_000L;
-                        if (report.State == "Needs attention" && (verify || !periodic))
+                        lock (gate)
                         {
-                            lock (gate)
+                            if (report.State == "Up to date") state.RetriedFailure = false;
+                            if (report.State == "Needs attention" && (verify || !periodic) && !state.RetriedFailure && state.Due != 0)
                             {
+                                state.RetriedFailure = true;
                                 state.Force = true;
                                 state.ForceVerify |= verify;
                                 state.Due = Math.Min(state.Due, Environment.TickCount64 + settings.ScanSeconds * 1000L);

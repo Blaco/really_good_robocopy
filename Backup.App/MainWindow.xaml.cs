@@ -18,7 +18,7 @@ public partial class MainWindow : Window
     private BackupMonitor? monitor;
     private readonly Forms.NotifyIcon tray;
     private readonly Dictionary<Guid, BackupReport> lastReports = new();
-    private readonly Dictionary<(Guid Job, string Path), string> copyingItems = new();
+    private sealed record ActivityRun(string Summary, BackupReport Report);
     private bool paused, quitting, busy, selecting, startupEnabled;
     private bool loadingSettings = true;
     private const string RunName = "Really Good Robocopy";
@@ -89,60 +89,44 @@ public partial class MainWindow : Window
         if (quitting) return;
         var job = settings.Jobs.FirstOrDefault(j => j.Id == report.JobId);
         if (job is not { Enabled: true }) return;
-        if (report.State == "Progress")
+        if (report.State is "Checking" or "Progress")
         {
+            if (report.State == "Checking") LatestChange.Text = "";
             StatusText.Text = $"{job.Label}: {report.Message}";
             StatusText.ToolTip = StatusText.Text;
             return;
         }
-        if (report.State != "Detail")
+        if (report.State == "Detail")
         {
-            StatusText.Text = $"{job.Label}: {report.State} — {report.Message.Replace(Environment.NewLine, " ")}";
-            StatusText.ToolTip = StatusText.Text;
-        }
-        lastReports.TryGetValue(report.JobId, out var prior);
-        if (report.State is not ("Detail" or "Checking"))
-            lastReports[report.JobId] = report;
-        if (!settings.Verbose && (report.State == "Checking" ||
-            (prior?.State == report.State && prior.Message == report.Message &&
-                report.Copied == 0 && report.Removed == 0 && !report.Verified)))
+            LatestChange.Text = report.Message;
             return;
-        var activity = $"{report.Time:MMM d, h:mm:ss tt}  ·  {job.Label}  ·  {report.State}\n{report.Message}";
-        if (report.State == "Detail" && report.Message.StartsWith("Copying ", StringComparison.Ordinal))
-        {
-            var key = (report.JobId, report.Message["Copying ".Length..]);
-            copyingItems[key] = activity;
         }
-        else if (report.State == "Detail" && report.Message.StartsWith("Copied ", StringComparison.Ordinal))
-        {
-            var key = (report.JobId, report.Message["Copied ".Length..]);
-            if (copyingItems.Remove(key, out var previous))
-            {
-                var index = ActivityList.Items.IndexOf(previous);
-                if (index >= 0)
-                {
-                    ActivityList.Items[index] = activity;
-                    return;
-                }
-            }
-        }
-        else if (report.State is "Needs attention" or "Up to date")
-        {
-            foreach (var key in copyingItems.Keys.Where(key => key.Job == report.JobId).ToArray())
-            {
-                var index = ActivityList.Items.IndexOf(copyingItems[key]);
-                if (index >= 0) ActivityList.Items[index] = copyingItems[key].Replace("\nCopying ", "\nCopy incomplete: ");
-                copyingItems.Remove(key);
-            }
-        }
-        ActivityList.Items.Insert(0, activity);
-        if (ActivityList.Items.Count > 500)
-        {
-            var removed = ActivityList.Items[ActivityList.Items.Count - 1];
-            foreach (var key in copyingItems.Where(pair => Equals(pair.Value, removed)).Select(pair => pair.Key).ToArray())
-                copyingItems.Remove(key);
+
+        lastReports.TryGetValue(report.JobId, out var prior);
+        lastReports[report.JobId] = report;
+        var updated = report.Changes.Count(change => change.Kind == BackupChangeKind.Updated);
+        var counts = $"{report.Copied - updated} copied · {updated} updated · {report.Removed} removed";
+        StatusText.Text = $"{job.Label} · {report.State} · {counts}";
+        StatusText.ToolTip = StatusText.Text;
+        LatestChange.Text = "";
+        if (report.Changes.Count == 0 && prior?.State == report.State && prior.Message == report.Message && !report.Verified)
+            return;
+        var followLatest = ActivityList.SelectedIndex <= 0;
+        var run = new ActivityRun($"{report.Time:MMM d, h:mm:ss tt} · {job.Label} · {report.State}\n{counts}", report);
+        ActivityList.Items.Insert(0, run);
+        if (followLatest) ActivityList.SelectedItem = run;
+        if (ActivityList.Items.Count > 50)
             ActivityList.Items.RemoveAt(ActivityList.Items.Count - 1);
-        }
+    }
+
+    private void Activity_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var report = (ActivityList.SelectedItem as ActivityRun)?.Report;
+        ActivityChanges.ItemsSource = report?.Changes;
+        ActivityChangeHeading.Text = report is null ? "Select a run to see its file changes." :
+            report.Changes.Count == 0 ? "No files changed in this run." : "Files changed in this run";
+        ActivityIssue.Text = report?.State == "Needs attention" ? report.Message : "";
+        ActivityIssues.Visibility = ActivityIssue.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
     private void RefreshJobs(Guid? selected)
     {

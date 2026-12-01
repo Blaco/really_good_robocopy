@@ -125,13 +125,31 @@
 
                 <TabItem Header="Activity" ToolTip="See backup results, errors, and detailed file activity.">
                     <DockPanel Margin="12,16">
-                        <TextBlock DockPanel.Dock="Top" Text="Recent backup results and errors from this session."
-                                   Opacity="0.75" Margin="0,0,0,12"/>
-                        <ListBox x:Name="ActivityList" AutomationProperties.Name="Backup activity"
-                                 ToolTip="Recent activity during this session." HorizontalContentAlignment="Stretch">
+                        <TextBlock x:Name="LatestChange" DockPanel.Dock="Top" TextTrimming="CharacterEllipsis"/>
+                        <ListBox x:Name="ActivityList" DockPanel.Dock="Top" MaxHeight="180" Margin="0,6,0,12"
+                                 AutomationProperties.Name="Completed backup runs" SelectionChanged="Activity_SelectionChanged"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ToolTip="Select a completed run to see its file changes." HorizontalContentAlignment="Stretch">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
-                                    <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="2,3"/>
+                                    <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" Margin="2,3"/>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock x:Name="ActivityChangeHeading" DockPanel.Dock="Top" Margin="0,0,0,6"
+                                   Text="Select a run to see its file changes."/>
+                        <Expander x:Name="ActivityIssues" DockPanel.Dock="Bottom" Header="Issues from this run" Visibility="Collapsed" Margin="0,8,0,0">
+                            <TextBox x:Name="ActivityIssue" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="130"
+                                     VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Run issues"/>
+                        </Expander>
+                        <ListBox x:Name="ActivityChanges" AutomationProperties.Name="File changes"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel Margin="2,3">
+                                        <TextBlock DockPanel.Dock="Left" Width="78" Text="{Binding Kind}" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{Binding Path}" TextWrapping="Wrap"/>
+                                    </DockPanel>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>
@@ -151,7 +169,7 @@
                                 <CheckBox x:Name="MonitorBox" ToolTip="Automatically check enabled jobs and watch their folders." Content="Watch source and destination for changes" Margin="0,8,0,0"/>
                                 <TextBlock Text="Routine checks use file size and timestamps. Changed files are verified before replacement."
                                            TextWrapping="Wrap" Opacity="0.75" Margin="22,3,0,0"/>
-                                <CheckBox x:Name="VerboseBox" ToolTip="Record files as they are copied in the Activity tab. This setting is saved immediately." Content="Show detailed activity" Checked="Verbose_Changed" Unchecked="Verbose_Changed" Margin="0,8,0,0"/>
+                                <CheckBox x:Name="VerboseBox" ToolTip="Show the latest completed file change during a run. Reports always list completed file changes." Content="Show live file changes" Checked="Verbose_Changed" Unchecked="Verbose_Changed" Margin="0,8,0,0"/>
                                 <TextBlock Text="Change delay (seconds, 1–60)" Margin="0,16,0,4"/>
                                 <TextBox x:Name="DebounceBox" AutomationProperties.Name="Change delay in seconds"
                                          ToolTip="Wait this many seconds to group changes before checking." Padding="8" Width="140" HorizontalAlignment="Left"/>

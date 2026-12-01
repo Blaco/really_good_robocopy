@@ -66,12 +66,38 @@ Check("Hash checks and completed copies report the file being processed", () =>
     var details = new List<string>();
     var status = new List<string>();
     Ok(engine.Run(Settings(job), job.Id, progress: details.Add, status: status.Add));
-    Assert(status.Any(message => message.Contains("Copying and verifying: report.txt")), "Copy progress missing");
-    Assert(details.Any(message => message == "Copying report.txt"), "Copy-start detail missing");
+    Assert(status.Any(message => message == "Full SHA-256 verification · 0 transferred · Copying and verifying: report.txt"), "Copy progress missing");
+    Assert(!details.Any(message => message.StartsWith("Copying ")), "An attempted copy entered completed activity");
     Assert(details.Any(message => message == "Copied report.txt"), "Completed copy detail missing");
     status.Clear();
     Ok(engine.Run(Settings(job), job.Id, status: status.Add));
-    Assert(status.Any(message => message == "Checking SHA-256: report.txt"), "Hash progress missing");
+    Assert(status.Any(message => message == "Full SHA-256 verification · 0 transferred · Checking SHA-256: report.txt"), "Full hash progress missing");
+
+    var fast = job with { FastComparison = true };
+    var destination = Path.Combine(job.Destination, "report.txt");
+    File.SetLastWriteTimeUtc(destination, File.GetLastWriteTimeUtc(destination).AddHours(-1));
+    status.Clear();
+    Assert(Ok(engine.Run(Settings(fast), fast.Id, verify: false, status: status.Add)).Copied == 0,
+        "Fast comparison recopied a file after its contents matched");
+    Assert(status.Any(message => message == "Fast comparison · 0 transferred · Checking SHA-256: report.txt"), "Fast file hash progress missing");
+});
+
+Check("GUID-suffixed folders remain ordinary paths and reports list actual file changes", () =>
+{
+    const string folder = "GodMode.{ED7BA470-8E54-465E-825C-99712043E01C}";
+    var job = Job("guid-suffix") with { Mirror = true };
+    var nested = Path.Combine(folder, "changed.txt");
+    Put(job.Source, nested, "old");
+    Put(job.Source, "removed.txt", "remove");
+    var first = Ok(engine.Run(Settings(job), job.Id));
+    Assert(first.Changes.Contains(new BackupChange(BackupChangeKind.Copied, nested)), "New copy was not reported");
+    Put(job.Source, nested, "new");
+    File.Delete(Path.Combine(job.Source, "removed.txt"));
+    var second = Ok(engine.Run(Settings(job), job.Id));
+    Assert(second.Changes.Count == 2 && second.Changes.Contains(new BackupChange(BackupChangeKind.Updated, nested)) &&
+        second.Changes.Contains(new BackupChange(BackupChangeKind.Removed, "removed.txt")), "Run report missed an update or removal");
+    Assert(File.ReadAllText(Path.Combine(job.Destination, nested)) == "new", "GUID-suffixed folder did not sync");
+    Assert(Ok(engine.Run(Settings(job), job.Id)).Changes.Count == 0, "An unchanged file entered the report");
 });
 
 Check("Targeted checks update only notified files and fall back safely for directory changes", () =>
@@ -556,7 +582,7 @@ await CheckAsync("Detailed activity can change during a manual backup without lo
     await using var monitor = new BackupMonitor(Settings(job) with { Monitor = false }, report =>
     {
         reports.Enqueue(report);
-        if (report.State == "Progress" && report.Message == "Copying and verifying: data.txt")
+        if (report.State == "Progress" && report.Message == "Full SHA-256 verification · 0 transferred · Copying and verifying: data.txt")
         {
             copyStarting.Set();
             resume.Wait(TimeSpan.FromSeconds(5));
@@ -570,8 +596,21 @@ await CheckAsync("Detailed activity can change during a manual backup without lo
     }
     finally { resume.Set(); }
     await Eventually(() => reports.Any(report => report.State == "Up to date"), "Manual job completion");
-    Assert(reports.Any(report => report.State == "Detail" && report.Message == "Copying data.txt"), "Copy-start detail was not enabled");
+    Assert(!reports.Any(report => report.State == "Detail" && report.Message == "Copying data.txt"), "An attempted copy entered completed activity");
     Assert(reports.Any(report => report.State == "Detail" && report.Message == "Copied data.txt"), "Copy completion was not reported");
+});
+
+await CheckAsync("A persistent manual failure stops after one automatic retry", async () =>
+{
+    var job = Job("bounded-retry");
+    Put(job.Source, "locked.txt", "dummy");
+    var reports = new ConcurrentQueue<BackupReport>();
+    using var locked = File.Open(Path.Combine(job.Source, "locked.txt"), FileMode.Open, FileAccess.Read, FileShare.None);
+    await using var monitor = new BackupMonitor(Settings(job) with { Monitor = false, ScanSeconds = 5 }, reports.Enqueue);
+    monitor.RequestBackup(job.Id);
+    await Eventually(() => reports.Count(report => report.State == "Needs attention") == 2, "Initial failure and one retry");
+    await Task.Delay(TimeSpan.FromSeconds(6));
+    Assert(reports.Count(report => report.State == "Checking") == 2, "A persistent failure restarted the job again");
 });
 
 await CheckAsync("Periodic comparison catches changes below an external source junction", async () =>

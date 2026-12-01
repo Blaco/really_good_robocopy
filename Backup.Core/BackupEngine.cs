@@ -51,6 +51,7 @@ public sealed class BackupEngine
     {
         var pins = new List<SafeFileHandle>();
         var errors = new List<string>();
+        var changes = new List<BackupChange>();
         var copied = 0;
         var removed = 0;
         try
@@ -129,6 +130,8 @@ public sealed class BackupEngine
             if (targeted && registering)
                 throw new IOException("The backup registration changed. A full check is required.");
             verify |= registering && job.ResumeExistingBackup && !job.FastComparison;
+            var comparison = verify ? "Full SHA-256 verification" : job.FastComparison ? "Fast comparison" : "Routine check";
+            Action<string>? fileStatus = status is null ? null : message => status($"{comparison} · {copied} transferred · {message}");
             var dirty = new HashSet<string>(changedPaths, Names);
             using var sourceDirectory = new DirectoryLease();
             using var destinationDirectory = new DirectoryLease();
@@ -147,9 +150,11 @@ public sealed class BackupEngine
                     }
                     sourceDirectory.Hold(Path.GetDirectoryName(entry.Path)!);
                     destinationDirectory.Hold(Path.GetDirectoryName(target)!, create: true);
-                    if (CopyFile(entry, target, relative, versions, verify || WasChanged(relative, dirty), cancellation, status, progress))
+                    var change = CopyFile(entry, target, relative, versions, verify || WasChanged(relative, dirty), cancellation, fileStatus);
+                    if (change is { } kind)
                     {
                         copied++;
+                        changes.Add(new(kind, relative));
                         progress?.Invoke($"Copied {relative}");
                     }
                 }
@@ -179,18 +184,19 @@ public sealed class BackupEngine
                     if (RemoveExtra(extra))
                     {
                         removed++;
+                        changes.Add(new(BackupChangeKind.Removed, extra.Relative));
                         progress?.Invoke($"Removed backup-only entry {extra.Relative}");
                     }
                 }
             }
             if (errors.Count > 0)
-                return Result(jobId, "Needs attention", ErrorSummary(errors), copied, removed, false);
-            return Result(jobId, "Up to date", $"{copied} copied, {removed} removed.", copied, removed, verify);
+                return Result(jobId, "Needs attention", ErrorSummary(errors), copied, removed, false) with { Changes = changes };
+            return Result(jobId, "Up to date", $"{copied} transferred, {removed} removed.", copied, removed, verify) with { Changes = changes };
         }
         catch (Exception error) when (IsFileError(error) || error is ArgumentException or InvalidOperationException)
         {
             errors.Add(error.Message);
-            return Result(jobId, "Needs attention", ErrorSummary(errors), copied, removed, false);
+            return Result(jobId, "Needs attention", ErrorSummary(errors), copied, removed, false) with { Changes = changes };
         }
         finally { DisposePins(pins); }
     }
@@ -340,8 +346,8 @@ public sealed class BackupEngine
         return false;
     }
 
-    private bool CopyFile(SourceEntry entry, string target, string relative, string? versions, bool verify,
-        CancellationToken cancellation, Action<string>? status, Action<string>? progress)
+    private BackupChangeKind? CopyFile(SourceEntry entry, string target, string relative, string? versions, bool verify,
+        CancellationToken cancellation, Action<string>? status)
     {
         var source = entry.Path;
         using var original = WindowsPaths.ReadFile(source, entry.Id);
@@ -358,10 +364,10 @@ public sealed class BackupEngine
             if (original.Length == existing.Length)
             {
                 if (!verify && writeTime == targetTime)
-                    return false;
+                    return null;
                 var stamp = new FileStamp(entry.Id, writeTime, targetId.Value, targetTime, original.Length);
                 if (!verify && matchingContent.TryGetValue(target, out var checkedStamp) && stamp == checkedStamp)
-                    return false;
+                    return null;
                 status?.Invoke($"Checking SHA-256: {relative}");
                 if (StreamsMatch(source, original, target, existing, cancellation))
                 {
@@ -371,7 +377,7 @@ public sealed class BackupEngine
                             matchingContent.Clear();
                         matchingContent[target] = stamp;
                     }
-                    return false;
+                    return null;
                 }
             }
         }
@@ -380,10 +386,9 @@ public sealed class BackupEngine
             ? () => ArchiveBackup(target, id, versions, relative, cancellation)
             : null;
         status?.Invoke($"Copying and verifying: {relative}");
-        progress?.Invoke($"Copying {relative}");
         WriteVerifiedFile(source, original, target, targetId, cancellation, archive);
         matchingContent.Remove(target);
-        return true;
+        return targetId is null ? BackupChangeKind.Copied : BackupChangeKind.Updated;
     }
 
     private static void ArchiveBackup(string backup, WindowsPaths.Identity id, string versions,

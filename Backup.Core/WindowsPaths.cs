@@ -246,7 +246,8 @@ internal static class WindowsPaths
         if (count == 0 || count >= output.Capacity)
             throw Failure("Could not prove the folder is on a local Windows volume", Marshal.GetLastWin32Error());
         var result = output.ToString();
-        if (result.EndsWith('}'))
+        if (result.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase) &&
+            result.IndexOf('}') == result.Length - 1)
             result += "\\";
         return result;
     }
