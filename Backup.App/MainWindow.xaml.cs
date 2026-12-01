@@ -76,7 +76,13 @@ public partial class MainWindow : Window
         StartMonitor();
         loadingSettings = false;
     }
-    private void ShowWindow() { Show(); WindowState = WindowState.Normal; Activate(); }
+    internal void ShowWindow()
+    {
+        if (quitting) return;
+        if (!IsVisible) Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+    }
     private void StartMonitor()
     {
         var hasEnabledJobs = settings.Jobs.Any(job => job.Enabled);
